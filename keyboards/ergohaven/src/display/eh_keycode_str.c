@@ -689,8 +689,17 @@ bool special_keycode_str(char *buf, uint16_t keycode) {
         case LG_NUM:
             sprintf(buf, "№");
             return true;
-        case LG_RSRV1 ... LG_RSRV4:
-            buf[0] = '\0';
+        case LG_WORD:
+            sprintf(buf, "word");
+            return true;
+        case LG_MOD:
+            sprintf(buf, "Mod");
+            return true;
+        case LG_STORE:
+            sprintf(buf, "Stor");
+            return true;
+        case LG_REVERT:
+            sprintf(buf, "Rvrt");
             return true;
         case LG_PERC:
             sprintf(buf, "%%");

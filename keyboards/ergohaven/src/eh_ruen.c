@@ -35,9 +35,15 @@ void kb_settings_ruen_reset(void) {
 
 static uint8_t cur_lang = LANG_EN;
 
+static uint8_t stored_lang = LANG_EN;
+
+static bool should_revert_macro = false;
+
 static uint32_t revert_time = 0;
 
 static bool should_revert_ru = false;
+
+static bool english_word = false;
 
 void set_lang(uint8_t lang) {
     uint8_t mods = get_mods();
@@ -172,6 +178,21 @@ bool pre_process_record_ruen(uint16_t keycode, keyrecord_t *record) {
         }
     }
 
+    if (english_word) {
+        switch (keycode & 0xFF) {
+            case KC_SPACE:
+            case KC_ENTER:
+            case KC_ESCAPE:
+            case KC_MINUS:
+                english_word = false;
+                caps_word_off();
+                set_lang(LANG_RU);
+                break;
+            default:
+                break;
+        }
+    }
+
     return true;
 }
 
@@ -187,6 +208,17 @@ bool process_russian_letter(uint8_t keycode) {
 
 bool process_record_ruen(uint16_t keycode, keyrecord_t *record) {
     if (!(LG_START <= keycode && keycode < LG_END)) return true;
+
+    if (keycode == LG_MOD) {
+        static uint16_t press_timer = 0;
+        if (record->event.pressed) {
+            lang_toggle();
+            press_timer = timer_read();
+        } else {
+            if (timer_elapsed(press_timer) >= get_tapping_term(keycode, record)) lang_toggle();
+        }
+        return false;
+    }
 
     if (!record->event.pressed) return false;
 
@@ -290,7 +322,26 @@ bool process_record_ruen(uint16_t keycode, keyrecord_t *record) {
             return false;
         }
 
-        case LG_RSRV1 ... LG_RSRV4:
+        case LG_WORD: {
+            if (cur_lang == LANG_RU && !english_word) {
+                english_word = true;
+                bool shift   = (get_mods() | get_oneshot_mods() | get_weak_mods()) & MOD_MASK_SHIFT;
+                if (get_oneshot_mods() & MOD_MASK_SHIFT) clear_oneshot_mods();
+                set_lang(LANG_EN);
+                if (shift) caps_word_on();
+            }
+            return false;
+        }
+
+        case LG_STORE:
+            stored_lang         = cur_lang;
+            should_revert_macro = true;
+            return false;
+
+        case LG_REVERT:
+            set_lang(stored_lang);
+            should_revert_macro = false;
+            revert_time         = timer_read32();
             return false;
     }
 
@@ -305,6 +356,8 @@ void housekeeping_task_ruen(void) {
         set_lang(LANG_RU);
         return;
     }
+
+    if (should_revert_macro) return;
 
     hid_data_t *hid_data = get_hid_data();
     if (hid_data->layout_changed) {

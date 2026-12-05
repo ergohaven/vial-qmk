@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compile/run the real shared RuEn owner; mock only host I/O and time.
+"""Preserve the original four QMK RuEn helpers using the real shared owner.
 
-Usage: python3 -B tests/ergohaven/run_ruen_retired_actions.py OUTPUT_DIR
-No board build, EEPROM reset or physical device access is performed.
+The historical filename is retained for existing callers; helpers are active.
+Mock only host I/O, EEPROM and time. No board/device access is performed.
+Usage: python3 -B tests/ergohaven/run_ruen_retired_actions.py MANAGED_OUTPUT_DIR
 """
 from pathlib import Path
 import subprocess
@@ -88,24 +89,62 @@ int main(void) {
     _Static_assert(LG_NUM == 0x7e25 && LG_PERC == 0x7e2a, "interior slots");
     _Static_assert(LG_TG_MAC == 0x7e2b && LG_RU_BE == 0x7e2c && LG_RU_YO == 0x7e32 && LG_END == 0x7e33, "tail wire IDs");
     kb_settings_ruen_init();
-    // Raw persisted bindings must be inert for press, held release and word end.
+    // Exercise raw persisted bindings as well as the production enum/descriptor
+    // contracts checked by the build receipt. Numeric inputs let the retired
+    // source compile too: RED must be behavior, not an undefined helper name.
+    enum { WORD = 0x7e26, MOD = 0x7e27, STORE = 0x7e28, REVERT = 0x7e29 };
+    const uint16_t ends[] = {KC_SPACE, KC_ENTER, KC_ESCAPE, KC_MINUS};
     for (unsigned mode = TG_DEFAULT; mode <= TG_M1M2; mode++) {
         set_ruen_toggle_mode(mode);
-        for (unsigned lang = LANG_EN; lang <= LANG_RU; lang++) {
-            for (unsigned k = 0x7e26; k <= 0x7e29; k++) {
-                sync_lang(lang); CHECK(get_cur_lang() == lang);
-                mods = MOD_MASK_SHIFT; oneshot = MOD_MASK_SHIFT; weak = MOD_MASK_SHIFT; caps = true;
-                unsigned before = output_events, saved = writes, caps_before = caps_changes;
-                key(k, true); CHECK(get_cur_lang() == lang);
-                now += 300; key(k, false); CHECK(get_cur_lang() == lang);
-                tap(KC_SPACE);
-                CHECK(output_events == before && writes == saved && caps_changes == caps_before);
-                CHECK(mods == MOD_MASK_SHIFT && oneshot == MOD_MASK_SHIFT && weak == MOD_MASK_SHIFT && caps);
-                sync_lang(!lang); CHECK(get_cur_lang() == !lang && !host.layout_changed);
+        for (unsigned shift = 0; shift < 4; shift++) {
+            for (unsigned e = 0; e < sizeof(ends)/sizeof(ends[0]); e++) {
+                sync_lang(LANG_RU); CHECK(get_cur_lang() == LANG_RU);
+                mods = shift == 1 ? MOD_BIT(KC_LSFT) : 0;
+                oneshot = shift == 2 ? MOD_BIT(KC_LSFT) : 0;
+                weak = shift == 3 ? MOD_BIT(KC_LSFT) : 0;
+                caps = false;
+                unsigned before = output_events, saved = writes;
+                tap(WORD); CHECK(get_cur_lang() == LANG_EN);
+                CHECK(output_events > before && caps == (shift != 0));
+                CHECK(oneshot == 0 && mods == (shift == 1 ? MOD_BIT(KC_LSFT) : 0));
+                before = output_events; tap(WORD);
+                CHECK(get_cur_lang() == LANG_EN && output_events == before);
+                tap(KC_A); CHECK(get_cur_lang() == LANG_EN);
+                key(ends[e], false); CHECK(get_cur_lang() == LANG_EN);
+                key(ends[e], true); CHECK(get_cur_lang() == LANG_RU && !caps);
+                CHECK(writes == saved);
             }
         }
+        mods = oneshot = weak = 0; caps = false;
+        sync_lang(LANG_EN);
+        unsigned before = output_events; tap(WORD);
+        CHECK(get_cur_lang() == LANG_EN && output_events == before && !caps);
+        for (unsigned lang = LANG_EN; lang <= LANG_RU; lang++) {
+            for (unsigned elapsed = 199; elapsed <= 200; elapsed++) {
+                sync_lang(lang); unsigned saved = writes;
+                before = output_events; key(MOD, true);
+                CHECK(get_cur_lang() == !lang && output_events > before);
+                now += elapsed; key(MOD, false);
+                CHECK(get_cur_lang() == (elapsed < 200 ? !lang : lang));
+                CHECK(writes == saved);
+            }
+            // STORE blocks asynchronous host resync while a macro selects a
+            // different language; REVERT restores the saved one and unblocks
+            // resync only after the existing 500ms fence.
+            sync_lang(lang); unsigned saved = writes;
+            before = output_events; tap(STORE);
+            CHECK(get_cur_lang() == lang && output_events == before);
+            tap(LG_TOGGLE); CHECK(get_cur_lang() == !lang);
+            sync_lang(lang); CHECK(get_cur_lang() == !lang && host.layout_changed);
+            tap(REVERT); CHECK(get_cur_lang() == lang);
+            host.layout = !lang; host.layout_changed = true;
+            now += 499; housekeeping_task_ruen();
+            CHECK(get_cur_lang() == lang && host.layout_changed);
+            now++; housekeeping_task_ruen();
+            CHECK(get_cur_lang() == !lang && !host.layout_changed && writes == saved);
+        }
     }
-    puts("PASS four reserved RuEn bindings inert on press/hold/release; no output, caps/mod/settings effects or host-sync suppression");
+    puts("PASS original WORD (all terminators/shift sources), MOD tap/hold, STORE/REVERT macro fence and host resync in all toggle modes; persisted numeric bindings and settings preserved");
     mods = oneshot = weak = 0; caps = false;
     // Ordinary RU/EN controls and mode settings remain on their production path.
     set_ruen_toggle_mode(TG_DEFAULT); sync_lang(LANG_EN);
@@ -134,8 +173,8 @@ int main(void) {
     return 0;
 }
 ''')
-    # Old-only tap/word helpers intentionally remain available to execute the
-    # unchanged baseline too; do not mistake a missing-helper compile for RED.
+    # Keep the same host boundary on retired and restored sources so a
+    # negative control fails on helper behavior, not missing fixture symbols.
     command = ['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror',
                '-Wno-unused-function', '-I' + str(out), '-I' + str(ROOT),
                '-I' + str(ROOT / 'quantum'),

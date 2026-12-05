@@ -1,5 +1,5 @@
-,{"name": "", "shortName": "", "title": ""}
-,{"name": "", "shortName": "", "title": ""}
+,{"name": "LG_STORE", "shortName": "RuEn\nStore", "title": "Store current layout (useful for macros)"}
+,{"name": "LG_REVERT", "shortName": "RuEn\nRevert", "title": "Revert to stored layout (useful for macros)"}
 ,{"name": "LG_PERC", "shortName": "RuEn\n%", "title": "Send % (differs on MacOS layout)"}
 ,{"name": "LG_TG_MAC", "shortName": "RuEn\nMac Tg", "title": "Toggle to use MacOS layout for Russian instead of PC layout"}
 
