@@ -600,133 +600,124 @@ bool special_keycode_str(char *buf, uint16_t keycode) {
             return true;
 
         case LG_TOGGLE:
-            sprintf(buf, "RuEn\nTg");
+            sprintf(buf, "Tg");
             return true;
         case LG_SYNC:
-            sprintf(buf, "RuEn\nSync");
+            sprintf(buf, "Sync");
             return true;
         case LG_SET_EN:
-            sprintf(buf, "RuEn\nEn");
+            sprintf(buf, "En");
             return true;
         case LG_SET_RU:
-            sprintf(buf, "RuEn\nRu");
+            sprintf(buf, "Ru");
             return true;
         case LG_SET_M0:
-            sprintf(buf, "RuEn\nM0");
+            sprintf(buf, "M0");
             return true;
         case LG_SET_M1M2:
-            sprintf(buf, "RuEn\nM1M2");
+            sprintf(buf, "M1M2");
             return true;
         case LG_SET_DFLT:
-            sprintf(buf, "RuEn\nDflt");
+            sprintf(buf, "Dflt");
             return true;
         case LG_DOT:
-            sprintf(buf, "RuEn\n.");
+            sprintf(buf, ".");
             return true;
         case LG_COMMA:
-            sprintf(buf, "RuEn\n,");
+            sprintf(buf, ",");
             return true;
         case LG_SCLN:
-            sprintf(buf, "RuEn\n;");
+            sprintf(buf, ";");
             return true;
         case LG_COLON:
-            sprintf(buf, "RuEn\n:");
+            sprintf(buf, ":");
             return true;
         case LG_DQUO:
-            sprintf(buf, "RuEn\n\"");
+            sprintf(buf, "\"");
             return true;
         case LG_QUES:
-            sprintf(buf, "RuEn\n?");
+            sprintf(buf, "?");
             return true;
         case LG_SLASH:
-            sprintf(buf, "RuEn\n/");
+            sprintf(buf, "/");
             return true;
         case LG_LBR:
-            sprintf(buf, "RuEn\n[");
+            sprintf(buf, "[");
             return true;
         case LG_RBR:
-            sprintf(buf, "RuEn\n]");
+            sprintf(buf, "]");
             return true;
         case LG_LCBR:
-            sprintf(buf, "RuEn\n{");
+            sprintf(buf, "{");
             return true;
         case LG_RCBR:
-            sprintf(buf, "RuEn\n}");
+            sprintf(buf, "}");
             return true;
         case LG_LT:
-            sprintf(buf, "RuEn\n<");
+            sprintf(buf, "<");
             return true;
         case LG_GT:
-            sprintf(buf, "RuEn\n>");
+            sprintf(buf, ">");
             return true;
         case LG_GRAVE:
-            sprintf(buf, "RuEn\n`");
+            sprintf(buf, "`");
             return true;
         case LG_TILD:
-            sprintf(buf, "RuEn\n~");
+            sprintf(buf, "~");
             return true;
         case LG_AT:
-            sprintf(buf, "RuEn\n@");
+            sprintf(buf, "@");
             return true;
         case LG_HASH:
-            sprintf(buf, "RuEn\n#");
+            sprintf(buf, "#");
             return true;
         case LG_DLR:
-            sprintf(buf, "RuEn\n$");
+            sprintf(buf, "$");
             return true;
         case LG_CIRC:
-            sprintf(buf, "RuEn\n^");
+            sprintf(buf, "^");
             return true;
         case LG_AMPR:
-            sprintf(buf, "RuEn\n&");
+            sprintf(buf, "&");
             return true;
         case LG_PIPE:
-            sprintf(buf, "RuEn\n|");
+            sprintf(buf, "|");
             return true;
         case LG_QUOTE:
-            sprintf(buf, "RuEn\n'");
+            sprintf(buf, "'");
             return true;
         case LG_NUM:
-            sprintf(buf, "RuEn\n№");
+            sprintf(buf, "№");
             return true;
-        case LG_WORD:
-            sprintf(buf, "RuEn\nword");
-            return true;
-        case LG_MOD:
-            sprintf(buf, "RuEn\nMod");
-            return true;
-        case LG_STORE:
-            sprintf(buf, "RuEn\nStor");
-            return true;
-        case LG_REVERT:
-            sprintf(buf, "RuEn\nRvrt");
+        case LG_RSRV1 ... LG_RSRV4:
+            buf[0] = '\0';
             return true;
         case LG_PERC:
-            sprintf(buf, "RuEn\n%%");
+            sprintf(buf, "%%");
             return true;
         case LG_TG_MAC:
-            sprintf(buf, "RuEn\nMac");
+            sprintf(buf, "Mac");
             return true;
         case LG_RU_BE:
-            sprintf(buf, "RuEn\nБ");
+            sprintf(buf, "Б");
             return true;
         case LG_RU_YU:
-            sprintf(buf, "RuEn\nЮ");
+            sprintf(buf, "Ю");
             return true;
         case LG_RU_ZHE:
-            sprintf(buf, "RuEn\nЖ");
+            sprintf(buf, "Ж");
             return true;
         case LG_RU_E:
-            sprintf(buf, "RuEn\nЭ");
+            sprintf(buf, "Э");
             return true;
         case LG_RU_KHA:
-            sprintf(buf, "RuEn\nХ");
+            sprintf(buf, "Х");
             return true;
         case LG_RU_HRD_SGN:
-            sprintf(buf, "RuEn\nЪ");
+            sprintf(buf, "Ъ");
             return true;
         case LG_RU_YO:
-            sprintf(buf, "RuEn\nЁ");
+            sprintf(buf, "Ё");
             return true;
 
         default:

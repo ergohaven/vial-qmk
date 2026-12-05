@@ -41,11 +41,11 @@ enum ruen_custom_keycodes {
     // symbols exist in russian only layout
     LG_NUM,
 
-    //
-    LG_WORD,
-    LG_MOD,
-    LG_STORE,
-    LG_REVERT,
+    // Retired actions: preserve saved keymap IDs; never reuse these slots.
+    LG_RSRV1,
+    LG_RSRV2,
+    LG_RSRV3,
+    LG_RSRV4,
 
     // Additional keycodes for Mac
     LG_PERC,
