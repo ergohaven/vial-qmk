@@ -34,6 +34,10 @@ static auto_mouse_context_t auto_mouse_context = {
 /* local functions */
 static bool is_mouse_record(uint16_t keycode, keyrecord_t* record);
 static void auto_mouse_reset(void);
+#    ifdef AUTO_MOUSE_LAYER_KEY_RESET
+static bool auto_mouse_layer_owned;
+static bool auto_mouse_layer_dismissed;
+#    endif
 
 /* check for target layer deactivation overrides */
 static inline bool layer_hold_check(void) {
@@ -115,6 +119,10 @@ int8_t get_auto_mouse_key_tracker(void) {
  * NOTE: this will set is_toggled to false so careful when using it
  */
 static void auto_mouse_reset(void) {
+#    ifdef AUTO_MOUSE_LAYER_KEY_RESET
+    auto_mouse_layer_owned = false;
+    auto_mouse_layer_dismissed = false;
+#    endif
     memset(&auto_mouse_context.status, 0, sizeof(auto_mouse_context.status));
     memset(&auto_mouse_context.timer, 0, sizeof(auto_mouse_context.timer));
 }
@@ -257,12 +265,20 @@ void pointing_device_task_auto_mouse(report_mouse_t mouse_report) {
     }
     // update activation and reset debounce
     auto_mouse_context.status.is_activated = auto_mouse_activation(mouse_report);
+#    ifdef AUTO_MOUSE_LAYER_KEY_RESET
+    // Held mouse buttons keep their HID state, but are not new pointer motion.
+    if (auto_mouse_layer_dismissed && !auto_mouse_context.status.is_activated && !layer_hold_check()) return;
+    auto_mouse_layer_dismissed = false;
+#    endif
     if (is_auto_mouse_active()) {
         auto_mouse_context.total_mouse_movement = (total_mouse_movement_t){.x = 0, .y = 0, .h = 0, .v = 0};
         auto_mouse_context.timer.active         = timer_read();
         auto_mouse_context.timer.delay          = 0;
         if (!layer_state_is((AUTO_MOUSE_TARGET_LAYER))) {
             layer_on((AUTO_MOUSE_TARGET_LAYER));
+#    ifdef AUTO_MOUSE_LAYER_KEY_RESET
+            auto_mouse_layer_owned = true;
+#    endif
         }
     } else if (layer_state_is((AUTO_MOUSE_TARGET_LAYER)) && timer_elapsed(auto_mouse_context.timer.active) > auto_mouse_context.config.timeout) {
         layer_off((AUTO_MOUSE_TARGET_LAYER));
@@ -312,6 +328,41 @@ __attribute__((weak)) bool auto_mouse_should_reset_on_key(uint16_t keycode, keyr
     (void)record;
     return true;
 }
+
+#    ifdef AUTO_MOUSE_LAYER_KEY_RESET
+void post_process_auto_mouse(uint16_t keycode, keyrecord_t* record) {
+    if (!AUTO_MOUSE_ENABLED || !record->event.pressed) return;
+    uint8_t layer;
+    if (IS_QK_MOMENTARY(keycode)) {
+        layer = QK_MOMENTARY_GET_LAYER(keycode);
+#        ifndef NO_ACTION_TAPPING
+    } else if (IS_QK_LAYER_TAP(keycode) && !record->tap.count) {
+        layer = QK_LAYER_TAP_GET_LAYER(keycode);
+#        endif
+    } else {
+        return;
+    }
+    if (layer == AUTO_MOUSE_TARGET_LAYER) {
+        // Manual takeover: a layer bit alone cannot describe its owner.
+        auto_mouse_layer_owned = false;
+        auto_mouse_layer_dismissed = false;
+        return;
+    }
+    if (auto_mouse_layer_owned && !layer_hold_check() && auto_mouse_should_reset_on_key(keycode, record)) {
+        // The triggering action and its release source have already been cached.
+        auto_mouse_layer_owned = false;
+        auto_mouse_layer_dismissed = true;
+        auto_mouse_context.status.is_activated = false;
+        auto_mouse_context.timer.delay = timer_read();
+        layer_off(AUTO_MOUSE_TARGET_LAYER);
+    }
+}
+void auto_mouse_layer_state_changed(layer_state_t state) {
+    if (!(state & ((layer_state_t)1 << AUTO_MOUSE_TARGET_LAYER))) {
+        auto_mouse_layer_owned = false;
+    }
+}
+#    endif
 
 /**
  * @brief handle key events processing for auto mouse

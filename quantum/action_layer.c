@@ -6,6 +6,9 @@
 #include "encoder.h"
 #include "util.h"
 #include "action_layer.h"
+#if defined(POINTING_DEVICE_AUTO_MOUSE_ENABLE) && defined(AUTO_MOUSE_LAYER_KEY_RESET)
+#    include "pointing_device_auto_mouse.h"
+#endif
 
 #ifdef VIAL_ENABLE
 #include "vial.h"
@@ -136,6 +139,9 @@ __attribute__((weak)) layer_state_t layer_state_set_modules(layer_state_t state)
 void layer_state_set(layer_state_t state) {
     state = layer_state_set_modules(state);
     state = layer_state_set_kb(state);
+#if defined(POINTING_DEVICE_AUTO_MOUSE_ENABLE) && defined(AUTO_MOUSE_LAYER_KEY_RESET)
+    auto_mouse_layer_state_changed(state);
+#endif
     ac_dprintf("layer_state: ");
     layer_debug();
     ac_dprintf(" to ");
