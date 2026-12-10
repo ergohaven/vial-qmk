@@ -80,10 +80,26 @@ Use the checksummed ARM toolchain pinned by that workflow. Keep its release URL,
 SHA-256 and compiler-version check aligned when updating it; do not change
 firmware features or flash/storage reservations to accommodate a compiler change.
 
-Pull requests and pushes to `main` or `ci/source-check` run the lightweight UID
-and workflow contracts in `ci.yml`. `util/publish_ergohaven.py` stages an accepted
-commit on `ci/source-check`, waits for its required checks, then promotes that
-same commit to `main`. This path does not dispatch a firmware or native build.
+Pull requests and pushes to `main` or `ci/source-check` retain the lightweight
+UID and workflow contracts in `ci.yml` when GitHub Actions is available. These
+remote checks are not a source-publication dependency. From a clean, committed
+canonical `main`, run:
+
+```sh
+python3 -B util/publish_ergohaven.py
+```
+
+The publisher runs the same UID and workflow/policy checks locally against the
+exact commit, then performs one normal fast-forward push to `main`. Any failed
+or timed-out check, source change, destination advance, unexpected identity or
+protection change stops publication. Logs and source-bound receipts are retained
+under `.git/ergohaven-publish/`. This route neither writes hosted check statuses
+nor stages or deletes the historical `ci/source-check` ref. Required remote
+status checks must be absent under the maintainer-approved local-check policy;
+branch protection and the force-push/deletion prohibitions remain enabled. The
+publisher never changes repository protection itself. Local checks do not impose
+a server-side check requirement on other contributors; use this publisher for
+maintained source updates. This path does not dispatch a firmware or native build.
 
 Tagged releases and manually requested pre-releases use `release-validation.yml`.
 It requires the complete official container firmware matrix, pinned-LVGL native

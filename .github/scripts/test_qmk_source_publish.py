@@ -1,4 +1,4 @@
-"""Focused contracts for PR-free, exact-source publication; API/Git fixtures only."""
+"""Local, exact-source publication contracts; remote writes are fixtures only."""
 from contextlib import redirect_stdout
 
 import importlib.util
@@ -16,140 +16,189 @@ spec.loader.exec_module(publish)
 
 
 def protection():
-    return {'required_status_checks': {
-        'strict': True, 'contexts': sorted(publish.CHECK_NAMES),
-        'checks': [{'context': name, 'app_id': publish.APP_ID} for name in sorted(publish.CHECK_NAMES)]}}
+    return {'allow_force_pushes': {'enabled': False}, 'allow_deletions': {'enabled': False},
+            'lock_branch': {'enabled': False}, 'required_signatures': {'enabled': False}}
 
 
-def rollup():
-    return {'state': 'SUCCESS', 'contexts': {
-        'totalCount': 2, 'pageInfo': {'hasNextPage': False},
-        'nodes': [{'__typename': 'CheckRun', 'name': name, 'status': 'COMPLETED',
-                   'conclusion': 'SUCCESS', 'checkSuite': {'app': {'databaseId': publish.APP_ID}}}
-                  for name in sorted(publish.CHECK_NAMES)]}}
+CANDIDATE, BASE, TREE = 'c' * 40, 'b' * 40, 'a' * 40
+
+
+class FixturePublisher(publish.Publisher):
+    def __init__(self):
+        super().__init__(Path('fixture-receipt'))
+        self.production = BASE
+        self.protection = protection()
+        self.events = []
+        self.saved = {}
+        self.dirty = False
+        self.head = CANDIDATE
+        self.wrong_author = False
+
+    def identity(self):
+        self.events.append('identity')
+
+    def git(self, *args):
+        if args == ('branch', '--show-current'):
+            return 'main'
+        if args == ('rev-parse', 'HEAD'):
+            return self.head
+        if args == ('rev-parse', 'HEAD^{tree}'):
+            return TREE
+        if args[0] == 'status':
+            return ' M unexpected.py' if self.dirty else ''
+        if args[0] == 'log':
+            return '\t'.join([CANDIDATE, publish.ACTOR, 'other@example.com' if self.wrong_author else publish.EMAIL,
+                              publish.ACTOR, publish.EMAIL])
+        raise AssertionError(args)
+
+    def policy(self):
+        publish.protection_checks(self.protection, [])
+        return self.production, dict(self.protection)
+
+    def ancestry(self, base, candidate):
+        assert (base, candidate) == (BASE, CANDIDATE)
+        self.events.append('ancestry')
+
+    def push(self, candidate, ref):
+        assert (candidate, ref) == (CANDIDATE, 'main')
+        self.events.append('push:main')
+        self.production = candidate
+
+    def verify_remote_commit(self, candidate, tree):
+        assert (candidate, tree) == (CANDIDATE, TREE)
+        self.events.append('remote-readback')
+
+    def save(self, name, value):
+        self.saved[name] = value
 
 
 class PublicationContract(unittest.TestCase):
-    def test_protection_must_keep_strict_app_bound_checks_and_permit_direct_updates(self):
-        self.assertEqual(publish.protection_checks(protection(), []),
-                         {(n, publish.APP_ID) for n in publish.CHECK_NAMES})
+    def test_local_policy_requires_no_remote_checks_and_retains_other_safety_gates(self):
+        publish.protection_checks(protection(), [])
         mutations = []
-        for change in ({'strict': False}, {'checks': []}, {'contexts': []}):
-            value = protection()
-            value['required_status_checks'].update(change)
-            mutations.append(value)
-        for app in (-1, None, 123):
-            value = protection()
-            value['required_status_checks']['checks'][0]['app_id'] = app
-            mutations.append(value)
         for setting in ('allow_force_pushes', 'allow_deletions', 'lock_branch', 'required_signatures'):
             mutations.append({**protection(), setting: {'enabled': True}})
-        mutations.append({**protection(), 'required_pull_request_reviews': {'required_approving_review_count': 1}})
+        mutations += [
+            {**protection(), 'required_status_checks': {'contexts': ['Check Vial UIDs']}},
+            {**protection(), 'required_pull_request_reviews': {'required_approving_review_count': 1}},
+            {**protection(), 'restrictions': {'users': [{'login': 'somebody'}]}},
+        ]
         for value in mutations:
             with self.subTest(value=value), self.assertRaises(publish.PublishError):
                 publish.protection_checks(value, [])
         with self.assertRaises(publish.PublishError):
             publish.protection_checks(protection(), [{'type': 'pull_request'}])
 
-    def test_successful_run_cannot_replace_missing_wrong_app_or_incomplete_rollup(self):
-        required = publish.protection_checks(protection(), [])
-        self.assertTrue(publish.rollup_passes(rollup(), required))
-        bad = [None, {'state': 'SUCCESS'}, {'state': 'FAILURE', 'contexts': rollup()['contexts']}]
-        for field, value in [('status', 'IN_PROGRESS'), ('conclusion', 'FAILURE'), ('__typename', 'StatusContext')]:
-            case = rollup()
-            case['contexts']['nodes'][0][field] = value
-            bad.append(case)
-        case = rollup()
-        case['contexts']['nodes'][0]['checkSuite']['app']['databaseId'] = 123
-        bad.append(case)
-        case = rollup()
-        case['contexts']['pageInfo']['hasNextPage'] = True
-        bad.append(case)
-        case = rollup()
-        case['contexts']['totalCount'] = 3
-        bad.append(case)
-        for case in bad:
-            with self.subTest(case=case):
-                self.assertFalse(publish.rollup_passes(case, required))
-        self.assertFalse(publish.rollup_passes(rollup(), set()))
-
-    def test_staging_only_changes_the_existing_lightweight_ci_trigger(self):
+    def test_workflows_and_release_routes_are_not_replaced_by_the_local_publisher(self):
         original = subprocess.check_output([
             'git', 'show', '8bd528239a8ae1bc0747af53a6f0ba5a32f63fbc:.github/workflows/ci.yml'], cwd=ROOT)
         expected = original.replace(b'branches: [ergohaven]', b'branches: [main, ci/source-check]')
         self.assertEqual((ROOT / '.github/workflows/ci.yml').read_bytes(), expected)
         self.assertEqual(publish.PRODUCTION, 'main')
-        self.assertEqual(publish.STAGING, 'ci/source-check')
+        self.assertEqual(publish.LOCAL_CHECKS, (
+            ('Check Vial UIDs', ('util/ci_vial_verify_uid.py',)),
+            ('Workflow and policy contracts', ('-m', 'unittest', 'discover', '-s', '.github/scripts', '-p', 'test_*.py', '-v')),
+        ))
 
-    def test_controller_stages_once_and_never_promotes_unrecognized_checks(self):
-        candidate, base, tree = 'c' * 40, 'b' * 40, 'a' * 40
+    def execute(self, mode='success'):
+        fixture = FixturePublisher()
+        if mode == 'wrong-author':
+            fixture.wrong_author = True
+        commands = []
 
-        class FixturePublisher(publish.Publisher):
-            def __init__(self, recognized):
-                self.recognized = recognized
-                self.source, self.production = None, base
-                self.pushes = []
+        def run(command, **kwargs):
+            commands.append(command)
+            self.assertEqual(kwargs['cwd'], ROOT)
+            self.assertEqual(kwargs['timeout'], 20)
+            self.assertEqual(kwargs['env']['PYTHONDONTWRITEBYTECODE'], '1')
+            self.assertFalse({'GH_TOKEN', 'GITHUB_TOKEN', 'GITHUB_TOKEN_DASH'} & set(kwargs['env']))
+            index = len(commands)
+            fixture.events.append('check:' + str(index))
+            if mode == 'timeout':
+                raise subprocess.TimeoutExpired(command, 20, output=b'partial output')
+            if mode == 'dirty':
+                fixture.dirty = True
+            if mode == 'changed-head':
+                fixture.head = 'd' * 40
+            if mode == 'moved-main' and index == 2:
+                fixture.production = 'd' * 40
+            failed = (mode == 'uid-failure' and index == 1) or (mode == 'contracts-failure' and index == 2)
+            return subprocess.CompletedProcess(command, 1 if failed else 0, 'real fixture output', '')
 
-            def identity(self):
-                pass
+        with patch.object(publish.subprocess, 'run', side_effect=run), redirect_stdout(io.StringIO()):
+            if mode == 'success':
+                self.assertEqual(fixture.publish(20), CANDIDATE)
+            else:
+                with self.assertRaises(publish.PublishError):
+                    fixture.publish(20)
+        return fixture, commands
 
-            def git(self, *args):
-                if args == ('branch', '--show-current'):
-                    return 'main'
-                if args == ('rev-parse', 'HEAD'):
-                    return candidate
-                if args == ('rev-parse', 'HEAD^{tree}'):
-                    return tree
-                if args[0] == 'status':
-                    return ''
-                if args[0] == 'log':
-                    return '\t'.join([candidate, publish.ACTOR, publish.EMAIL, publish.ACTOR, publish.EMAIL])
-                raise AssertionError(args)
+    def test_both_local_checks_precede_the_single_production_push(self):
+        fixture, commands = self.execute()
+        self.assertEqual([command[1:] for command in commands], [list(args) for _, args in publish.LOCAL_CHECKS])
+        self.assertLess(fixture.events.index('check:2'), fixture.events.index('push:main'))
+        self.assertEqual(fixture.events.count('push:main'), 1)
+        self.assertEqual(fixture.production, CANDIDATE)
+        self.assertTrue(fixture.saved['published.json']['protection_unchanged'])
+        self.assertEqual(fixture.saved['local-checks.json']['tree'], TREE)
+        self.assertEqual([check['exit_code'] for check in fixture.saved['local-checks.json']['checks']], [0, 0])
 
-            def policy(self):
-                value = protection()
-                return self.production, publish.protection_checks(value, []), value
+    def test_any_failed_or_timed_out_check_blocks_publication(self):
+        for mode, count in [('uid-failure', 1), ('contracts-failure', 2), ('timeout', 1)]:
+            with self.subTest(mode=mode):
+                fixture, commands = self.execute(mode)
+                self.assertEqual(len(commands), count)
+                self.assertNotIn('push:main', fixture.events)
+                self.assertEqual(fixture.production, BASE)
+                self.assertIn('local-checks.json', fixture.saved)
+                self.assertNotIn('published.json', fixture.saved)
 
-            def api(self, path, *args):
-                if '/rules/branches/' in path:
-                    return []
-                raise AssertionError(path)
+    def test_source_or_destination_drift_blocks_publication(self):
+        for mode in ('dirty', 'changed-head', 'moved-main'):
+            with self.subTest(mode=mode):
+                fixture, _ = self.execute(mode)
+                self.assertNotIn('push:main', fixture.events)
+                self.assertNotIn('published.json', fixture.saved)
 
-            def branch(self, name):
-                return self.source if name == publish.STAGING else self.production
+    def test_incoming_author_is_checked_before_local_execution(self):
+        fixture, commands = self.execute('wrong-author')
+        self.assertEqual(commands, [])
+        self.assertEqual(fixture.production, BASE)
 
-            def ancestry(self, parent, child):
-                assert parent == base and child == candidate
+    def test_already_published_source_only_reconciles_without_another_push(self):
+        fixture = FixturePublisher()
+        fixture.production = CANDIDATE
+        self.assertEqual(fixture.publish(20), CANDIDATE)
+        self.assertNotIn('push:main', fixture.events)
+        self.assertFalse(fixture.saved['published.json']['checks_executed'])
 
-            def push(self, child, ref):
-                self.pushes.append(ref)
-                if ref == publish.STAGING:
-                    self.source = child
-                else:
-                    self.production = child
+    def test_effective_git_identity_cannot_override_the_repository_identity(self):
+        fixture = publish.Publisher(Path('fixture-receipt'))
 
-            def verify_remote_commit(self, sha, actual_tree):
-                assert (sha, actual_tree) == (candidate, tree)
+        def git(*args):
+            if args == ('config', 'user.name'):
+                return publish.ACTOR
+            if args == ('config', 'user.email'):
+                return publish.EMAIL
+            if args[0] == 'var':
+                return publish.ACTOR + ' <' + publish.EMAIL + '> 123 +0000'
+            if args[0] == 'remote':
+                return publish.REMOTE
+            raise AssertionError(args)
 
-            def ci_run(self, sha):
-                return {'status': 'completed', 'conclusion': 'success', 'html_url': 'fixture-ci-run'}
+        with patch.dict(publish.os.environ, {'GH_TOKEN': 'fixture-token'}), \
+             patch.object(fixture, 'api', return_value={'login': publish.ACTOR}), \
+             patch.object(fixture, 'git', side_effect=git):
+            fixture.identity()
+            with patch.object(fixture, 'git', side_effect=lambda *args: 'Wrong <wrong@example.com> 123 +0000' if args[0] == 'var' else git(*args)):
+                with self.assertRaises(publish.PublishError):
+                    fixture.identity()
 
-            def rollup(self, sha):
-                return rollup() if self.recognized else None
-
-            def save(self, name, value):
-                pass
-
-        with redirect_stdout(io.StringIO()):
-            good = FixturePublisher(True)
-            self.assertEqual(good.publish(1), candidate)
-            self.assertEqual(good.pushes, [publish.STAGING, publish.PRODUCTION])
-            blocked = FixturePublisher(False)
-            with patch.object(publish.time, 'monotonic', side_effect=[0, 2]):
-                with self.assertRaisesRegex(publish.PublishError, 'deadline'):
-                    blocked.publish(1)
-            self.assertEqual(blocked.pushes, [publish.STAGING])
-            self.assertEqual(blocked.production, base)
+    def test_push_ref_is_not_a_staging_branch_tag_or_release(self):
+        fixture = publish.Publisher(Path('fixture-receipt'))
+        for ref in ('ci/source-check', 'v0.4', 'other'):
+            with self.subTest(ref=ref), self.assertRaises(publish.PublishError):
+                fixture.push(CANDIDATE, ref)
 
 
 if __name__ == '__main__':
