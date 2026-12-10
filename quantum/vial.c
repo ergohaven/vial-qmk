@@ -23,6 +23,7 @@
 #include "vial_generated_keyboard_definition.h"
 
 #include "vial_ensure_keycode.h"
+#include "vial_optional_actions.h"
 
 #define VIAL_UNLOCK_HOLD_TIME_MS 3000
 #define VIAL_UNLOCK_COUNTER_TICK_MS 100
@@ -278,6 +279,41 @@ void vial_handle_cmd(uint8_t *msg, uint8_t length) {
                 msg[1] = VIAL_COMBO_ENTRIES;
                 msg[2] = VIAL_KEY_OVERRIDE_ENTRIES;
                 msg[3] = VIAL_ALT_REPEAT_KEY_ENTRIES;
+
+                /* Versioned, positive QMK identity and compiled action evidence.
+                 * Keep the legacy counts/feature byte and request unchanged.
+                 */
+                msg[4] = 'Q';
+                msg[5] = 'M';
+                msg[6] = 'A';
+                msg[7] = 'F';
+                msg[8] = VIAL_ACTION_REPORT_VERSION;
+                msg[9] = VIAL_ACTION_REPORT_PAYLOAD_SIZE;
+                msg[10] = (0
+#if defined(DYNAMIC_MACRO_ENABLE) && !defined(DYNAMIC_MACRO_USER_CALL) && DYNAMIC_MACRO_SIZE > 1
+                        | VIAL_ACTION_DYNAMIC_MACRO
+#endif
+#ifdef GRAVE_ESC_ENABLE
+                        | VIAL_ACTION_GRAVE_ESCAPE
+#endif
+#ifdef SPACE_CADET_ENABLE
+                        | VIAL_ACTION_SPACE_CADET
+#endif
+#ifdef KEY_LOCK_ENABLE
+                        | VIAL_ACTION_KEY_LOCK
+#endif
+#if !defined(NO_DEBUG) && !defined(NO_PRINT) && defined(CONSOLE_ENABLE)
+                        | VIAL_ACTION_DEBUG
+#endif
+#if defined(ENABLE_COMPILE_KEYCODE) && defined(SEND_STRING_ENABLE)
+                        | VIAL_ACTION_MAKE
+#endif
+                        );
+                /* msg[11] is zero: no high action bits are defined in v1.
+                 * msg[12..13] remain zero: process_underglow implements control
+                 * keys but no RGB_MODE_PLAIN..RGB_MODE_RGBTEST action cases.
+                 * Compiled RGBLight effects alone do not prove these keycodes.
+                 */
 
                 // The last byte of msg indicates optionally supported features.
                 msg[length - 1] = (0
