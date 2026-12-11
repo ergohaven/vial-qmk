@@ -434,6 +434,19 @@ static int ruen_macos_set(const qmk_settings_proto_t *proto, const void *setting
     return 0;
 }
 
+#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+static int ruen_geometry_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
+    if (maxsz < 1) return -1;
+    *(uint8_t *)setting = get_ruen_geometry();
+    return 0;
+}
+
+static int ruen_geometry_set(const qmk_settings_proto_t *proto, const void *setting, size_t maxsz) {
+    if (maxsz < 1) return -1;
+    return set_ruen_geometry(*(const uint8_t *)setting) ? 0 : -1;
+}
+#endif
+
 // should match with json/settings_ruen.json
 // and UNICODE_SELECTED_MODES in config.h
 static int unicode_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
@@ -1689,6 +1702,9 @@ qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     DECLARE_SETTING(100, ruen_toggle_get, ruen_toggle_set),
     DECLARE_SETTING(101, ruen_macos_get, ruen_macos_set),
     DECLARE_SETTING(102, unicode_get, unicode_set),
+#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+    DECLARE_SETTING(103, ruen_geometry_get, ruen_geometry_set),
+#endif
 #if defined(EH_KEYBOARD_SPLIT_POINTING_V2)
     DECLARE_SETTING(120, modules_dpi_select_get, modules_dpi_select_set),
     DECLARE_SETTING(121, modules_dpi_select_get, modules_dpi_select_set),

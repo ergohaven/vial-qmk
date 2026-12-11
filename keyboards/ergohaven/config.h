@@ -38,7 +38,11 @@
 #define KB_SETTINGS
 #define KB_SETTINGS_RUEN_SIZE 4
 #define KB_SETTINGS_RUEN_OFFSET 0
-#define KB_SETTINGS_RUEN_PROTOS 3
+#if defined(KEYBOARD_ergohaven_phenom_rev1) || defined(KEYBOARD_ergohaven_phenom_mini_rev1) || defined(KEYBOARD_ergohaven_phenom_micro_rev1)
+#    define KB_SETTINGS_RUEN_PROTOS 4
+#else
+#    define KB_SETTINGS_RUEN_PROTOS 3
+#endif
 
 #define KB_SETTINGS_POINTING_SIZE 8
 #define KB_SETTINGS_POINTING_OFFSET (KB_SETTINGS_RUEN_OFFSET + KB_SETTINGS_RUEN_SIZE)
