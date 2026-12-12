@@ -70,6 +70,6 @@ puts("PASS timeout indices/default/sanitize, 40-byte version9 store");return 0;}
    d=json.loads(subprocess.check_output(['cpp','-P','-x','c','-I',str(ROOT),str(ROOT/f'keyboards/ergohaven/{model}/keymaps/v1/vial.json')],text=True))
    timeout=[f for g in d['settings'] for f in g['fields'] if f['qsid']==324]
    self.assertEqual(timeout[0]['variants'],[f'{v} ms' for v in VALUES])
-   keys=d['customKeycodes'];self.assertEqual([k['name'] for k in keys[73:]],['EH_L_NORMAL','EH_NORMAL','EH_R_NORMAL'])
-   self.assertEqual([k['shortName'] for k in keys[73:]],['Left\nNormal','Normal\nmode','Right\nNormal'])
+   keys=d['customKeycodes'];self.assertEqual([k['name'] for k in keys[73:76]],['EH_L_NORMAL','EH_NORMAL','EH_R_NORMAL'])
+   self.assertEqual([k['shortName'] for k in keys[73:76]],['Left\nNormal','Normal\nmode','Right\nNormal'])
 if __name__=='__main__': unittest.main()
