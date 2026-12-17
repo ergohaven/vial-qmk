@@ -19,6 +19,11 @@ void     nvm_dynamic_keymap_update_encoder(uint8_t layer, uint8_t encoder_id, bo
 void nvm_dynamic_keymap_read_buffer(uint32_t offset, uint32_t size, uint8_t *data);
 void nvm_dynamic_keymap_update_buffer(uint32_t offset, uint32_t size, uint8_t *data);
 
+// Full dynamic region bounds (keymap, encoders, settings, tap dance, combos,
+// overrides, macros) — used by the dual-host keymap sync.
+uint32_t nvm_dynamic_keymap_transfer_start(void);
+uint32_t nvm_dynamic_keymap_transfer_end(void);
+
 uint32_t nvm_dynamic_keymap_macro_size(void);
 
 void nvm_dynamic_keymap_macro_read_buffer(uint32_t offset, uint32_t size, uint8_t *data);

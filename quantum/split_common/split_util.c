@@ -198,6 +198,12 @@ __attribute__((weak)) bool is_keyboard_master(void) {
     return split_config.master;
 }
 
+// Runtime split role switch (used by dual-host arbitration). Callers must make
+// sure the transport matches the new role; see soft_serial_target_thread_start().
+void split_role_set_master(bool master) {
+    split_config.master = master;
+}
+
 // this code runs before the keyboard is fully initialized
 void split_pre_init(void) {
     split_config.master = is_keyboard_master_impl();

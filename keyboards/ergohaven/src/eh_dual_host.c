@@ -1,0 +1,319 @@
+// Copyright 2026 Ergohaven contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Dual-host arbitration and master-swap for wired split Ergohaven keyboards.
+ * See src/eh_dual_host.h for the design overview.
+ */
+
+#include "eh_dual_host.h"
+
+#ifdef EH_DUAL_HOST_ENABLE
+
+#include QMK_KEYBOARD_H
+
+#include <stddef.h>
+
+#include "action.h"     // clear_keyboard
+#include "bootloader.h" // mcu_reset
+#include "debug.h"
+#include "ergohaven_rgb.h" // layer_state_set_rgb
+#include "nvm_dynamic_keymap.h"
+#include "quantum/split_common/split_util.h"
+#include "quantum/split_common/transactions.h"
+#include "quantum/split_common/transport.h" // RPC_M2S_BUFFER_SIZE
+#include "serial.h"     // soft_serial_target_thread_start
+#include "timer.h"
+#include "usb_util.h"   // usb_disconnect
+#include "via.h"        // via_get_layout_options / via_set_layout_options
+#include "wait.h"
+
+// soft_serial_target_thread_start() (declared in serial.h) starts the slave
+// responder thread without re-running serial_transport_driver_slave_init():
+// on RP2040 in full-duplex the vendor PIO driver programs the identical state
+// machines for master and slave (both call pio_init(tx, rx)), so the hardware
+// is already in the target role's state for a runtime role switch.
+
+#define EH_KEYMAP_HDR_LEN 6 // offset(4) + len(2)
+// transaction_rpc_exec() takes a uint8_t size, so the wire payload caps at 255.
+#define EH_KEYMAP_CHUNK (255 - EH_KEYMAP_HDR_LEN)
+
+static bool     swap_pending;
+static bool     reset_pending;
+static uint32_t reset_pending_since;
+
+// Role-resolution state: timestamp when this master first saw the transport
+// dead (0 = transport healthy, or we are not master). See eh_dual_host_task().
+static uint32_t resolve_start;
+
+static uint8_t eh_dual_host_pref_read(void) {
+    return (via_get_layout_options() & EH_DUAL_HOST_PREF_MASK) ? EH_DUAL_HOST_PREF_RIGHT : EH_DUAL_HOST_PREF_LEFT;
+}
+
+static void eh_dual_host_pref_write(uint8_t pref) {
+    uint32_t raw = via_get_layout_options();
+    raw &= ~EH_DUAL_HOST_PREF_MASK;
+    if (pref == EH_DUAL_HOST_PREF_RIGHT) {
+        raw |= EH_DUAL_HOST_PREF_MASK;
+    }
+    // Persists to NVM and updates the runtime copy (via_set_layout_options_kb).
+    via_set_layout_options(raw);
+}
+
+static void eh_dual_host_become_slave(void) {
+    dprintln("EH dual-host: yielding master role (not the preferred side)");
+    // Release everything towards our own host before giving up the role.
+    clear_keyboard();
+    wait_ms(20); // let the empty report reach the host
+    split_role_set_master(false);
+#if defined(SPLIT_WATCHDOG_ENABLE)
+    // We were master, so split_watchdog_started was never armed (split_post_init
+    // only inits it for a boot-time slave). Re-arm with a fresh window, else
+    // timer_elapsed32(0) == uptime trips the watchdog and resets us in a loop.
+    // The surviving master's PUT_WATCHDOG ping clears `done` shortly after.
+    split_watchdog_init();
+    split_watchdog_update(false);
+#endif
+    // The yielding half stays powered; it just stops enumerating, exactly like
+    // the classic QMK slave. A later promotion would reconnect the bus.
+    usb_disconnect();
+    soft_serial_target_thread_start();
+}
+
+/**
+ * Is this half the side that the persisted preference names as master?
+ * Compares the shared VIA layout-options bit (synced master<->slave over
+ * RPC_PHENOM_CONFIG) against local handedness (SPLIT_HAND_PIN / GP29).
+ */
+static bool eh_dual_host_is_preferred(void) {
+    return (eh_dual_host_pref_read() == EH_DUAL_HOST_PREF_LEFT) == is_keyboard_left();
+}
+
+/**
+ * Deterministic master/master deadlock resolution.
+ *
+ * When both halves boot into live hosts they both come up as master and the
+ * split link dead-locks: the transport never connects. Rather than exchange
+ * arbitration frames (which collide with the master transport on the same
+ * wire), each half locally checks the persisted preference after a debounce
+ * longer than the transport connect window. The preferred half keeps master;
+ * the other demotes to slave at runtime. A healthy master/slave pair reconnects
+ * well inside the debounce and never demotes.
+ */
+static void eh_dual_host_resolve_role(void) {
+    if (!is_keyboard_master()) {
+        resolve_start = 0;
+        return;
+    }
+    if (is_transport_connected()) {
+        // Link healthy — or still in the boot transient, where connection_errors
+        // has not reached SPLIT_MAX_CONNECTION_ERRORS yet so is_transport_connected()
+        // reads true even in a master/master deadlock. Either way: not a deadlock
+        // we can act on right now. Do NOT latch any "link was up" state here — at
+        // boot it is already true, and gating demotion on it blocks resolution.
+        resolve_start = 0;
+        return;
+    }
+    if (resolve_start == 0) {
+        resolve_start = timer_read32();
+        return;
+    }
+    if (timer_elapsed32(resolve_start) < EH_RESOLVE_DEBOUNCE_MS) {
+        return;
+    }
+    resolve_start = 0;
+    if (eh_dual_host_is_preferred()) {
+        dprintln("EH dual-host: preferred master, keeping role");
+    } else {
+        // Transport dead for longer than the debounce: the master/master deadlock
+        // (both halves on live hosts). The non-preferred half yields. A healthy
+        // pair whose cable blinks longer than the debounce self-recovers instead:
+        // become_slave() re-arms the split watchdog, both halves reset and the
+        // next boot re-resolves — no permanent lockout.
+        eh_dual_host_become_slave();
+    }
+}
+
+static bool eh_dual_host_push_keymap(void) {
+    static uint8_t buf[EH_KEYMAP_HDR_LEN + EH_KEYMAP_CHUNK];
+    uint32_t start = nvm_dynamic_keymap_transfer_start();
+    uint32_t end   = nvm_dynamic_keymap_transfer_end();
+    for (uint32_t off = start; off <= end;) {
+        uint32_t remain = end - off + 1;
+        uint16_t len    = remain > EH_KEYMAP_CHUNK ? (uint16_t)EH_KEYMAP_CHUNK : (uint16_t)remain;
+        buf[0] = (uint8_t)off;
+        buf[1] = (uint8_t)(off >> 8);
+        buf[2] = (uint8_t)(off >> 16);
+        buf[3] = (uint8_t)(off >> 24);
+        buf[4] = (uint8_t)len;
+        buf[5] = (uint8_t)(len >> 8);
+        nvm_dynamic_keymap_read_buffer(off, len, buf + EH_KEYMAP_HDR_LEN);
+        uint8_t ack = 0;
+        if (!transaction_rpc_exec(RPC_DUAL_HOST_KEYMAP_WRITE, (uint8_t)(EH_KEYMAP_HDR_LEN + len), buf, 1, &ack) || ack != 1) {
+            dprintf("EH dual-host: keymap sync failed at offset %lu\n", (unsigned long)off);
+            return false;
+        }
+        off += len;
+    }
+    return true;
+}
+
+static void eh_dual_host_perform_swap(void) {
+    dprintln("EH dual-host: swap requested");
+
+    if (!is_transport_connected()) {
+        dprintln("EH dual-host: swap aborted, no link to the peer");
+        return; // nothing to sync with; the flag stays untouched
+    }
+
+    uint8_t  old_pref = eh_dual_host_pref_read();
+    uint32_t old_raw  = via_get_layout_options(); // layout word carrying the OLD pref
+    uint8_t  new_pref = is_keyboard_left() ? EH_DUAL_HOST_PREF_RIGHT : EH_DUAL_HOST_PREF_LEFT;
+
+    // 1. Release everything towards the current host.
+    clear_keyboard();
+    wait_ms(20);
+
+    // 2. Sync the dynamic keymap FIRST. It does not depend on the preference,
+    //    and doing it before any pref write keeps the swap atomic: if it fails,
+    //    nothing has been committed on either half and both stay consistent.
+    //    NOTE: only the keymap matrix is synced (read/update_buffer are bounded
+    //    to it); encoders, QMK settings, tap dance, combos, key overrides and
+    //    macros are NOT carried over — a known PoC limitation.
+    //    nvm_dynamic_keymap_update_buffer also applies the Vial-locked QK_BOOT
+    //    scrub, so a locked peer receives QK_BOOT entries scrubbed — acceptable.
+    if (!eh_dual_host_push_keymap()) {
+        dprintln("EH dual-host: swap aborted, keymap sync failed");
+        return; // nothing committed; both halves keep old pref and keymap
+    }
+
+    // 3. Commit the preference: write it locally, then push the layout word to
+    //    the peer. This is the commit point — everything after is best-effort.
+    eh_dual_host_pref_write(new_pref);
+    uint32_t raw = via_get_layout_options();
+    uint8_t  ack = 0;
+    if (!transaction_rpc_exec(RPC_PHENOM_CONFIG, sizeof(raw), &raw, 1, &ack) || ack != 1) {
+        // The peer did not take the new pref. Roll back locally and best-effort
+        // re-push the OLD pref, so a lost ack after the peer DID commit cannot
+        // leave the halves disagreeing (which would deadlock the next boot).
+        dprintln("EH dual-host: swap aborted, peer refused the layout sync");
+        eh_dual_host_pref_write(old_pref);
+        uint8_t rb_ack = 0;
+        (void)transaction_rpc_exec(RPC_PHENOM_CONFIG, sizeof(old_raw), &old_raw, 1, &rb_ack);
+        return;
+    }
+
+    // 4. Ask the peer to reset into master. It reboots, re-enumerates on its own
+    //    (now-live) host and comes up as the preferred master. We then step down
+    //    to slave WITHOUT rebooting: there is no both-master window to resolve and
+    //    the resolve debounce never runs, so the swap lands in ~1s instead of ~4s.
+    //    The ordering is safe — the peer defers its reset by 100ms
+    //    (matrix_slave_scan_user) while our become_slave() hand-off takes ~40ms,
+    //    so we are already the slave when the peer reboots; and even if that ever
+    //    races it self-corrects (we demote within milliseconds and the peer's link
+    //    recovers well inside the debounce). The peer's reset is retried: a dropped
+    //    frame would leave the peer master while we demote to slave — both halves
+    //    slave, dead until a power-cycle.
+    bool peer_reset_acked = false;
+    for (int attempt = 0; attempt < 3 && !peer_reset_acked; attempt++) {
+        uint8_t a = 0;
+        peer_reset_acked = transaction_rpc_exec(RPC_DUAL_HOST_RESET, 0, NULL, 1, &a) && a == 1;
+        if (!peer_reset_acked) {
+            wait_ms(50);
+        }
+    }
+
+    if (peer_reset_acked) {
+        // Hot demote. On RP2040 full-duplex the vendor PIO state machine is
+        // identical for master and slave and already sits in the target state for
+        // a runtime switch (serial_vendor / soft_serial_target_thread_start), so
+        // this is a thread hand-off, not a hardware re-init. The peer reboots into
+        // master and reconnects to us over the split link.
+        eh_dual_host_become_slave();
+    } else {
+        // The peer will not reset, so demoting now would strand both halves as
+        // slaves. Fall back to a self-reboot: the peer keeps its old role, the
+        // committed preference re-resolves on the next boot, and the swap simply
+        // did not take this time.
+        dprintln("EH dual-host: WARNING peer did not ack reset; power-cycle it if the swap did not take");
+        wait_ms(100);
+        mcu_reset();
+    }
+}
+
+void eh_dual_host_task(void) {
+    if (swap_pending) {
+        swap_pending = false;
+        eh_dual_host_perform_swap();
+        return;
+    }
+    eh_dual_host_resolve_role();
+}
+
+static void dual_host_keymap_write_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
+    bool ok = false;
+    if (in_len >= EH_KEYMAP_HDR_LEN && in_data != NULL) {
+        const uint8_t *in = (const uint8_t *)in_data;
+        uint32_t off = (uint32_t)in[0] | ((uint32_t)in[1] << 8) | ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
+        uint16_t len = (uint16_t)(in[4] | ((uint16_t)in[5] << 8));
+        uint32_t region_end = nvm_dynamic_keymap_transfer_end(); // last valid byte
+        // Acknowledge honestly: update_buffer silently discards out-of-range
+        // writes, so only claim ok when [off, off+len) really lands in-region.
+        if ((uint16_t)in_len == (uint16_t)(EH_KEYMAP_HDR_LEN + len) &&
+            (uint64_t)off + len <= (uint64_t)region_end + 1) {
+            // update_buffer takes a non-const pointer but only reads from it.
+            nvm_dynamic_keymap_update_buffer(off, len, (uint8_t *)(in + EH_KEYMAP_HDR_LEN));
+            ok = true;
+        } else {
+            dprintf("EH dual-host: keymap write out of range, off=%lu len=%u\n", (unsigned long)off, len);
+        }
+    }
+    if (out_len >= 1 && out_data != NULL) {
+        ((uint8_t *)out_data)[0] = ok ? 1 : 0;
+    }
+}
+
+static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
+    if (out_len >= 1 && out_data != NULL) {
+        ((uint8_t *)out_data)[0] = 1;
+    }
+    // Defer the reset so the ack reaches the master before we disappear.
+    reset_pending       = true;
+    reset_pending_since = timer_read32();
+}
+
+void eh_dual_host_post_init(void) {
+    transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_WRITE, dual_host_keymap_write_rpc);
+    transaction_register_rpc(RPC_DUAL_HOST_RESET, dual_host_reset_rpc);
+}
+
+void eh_dual_host_request_swap(void) {
+    if (!is_keyboard_master()) {
+        return; // key events are only processed on the master anyway
+    }
+    swap_pending = true;
+}
+
+void matrix_slave_scan_user(void) {
+#if defined(RGBLIGHT_ENABLE) && defined(RGBLIGHT_LAYERS)
+    // Keep the per-layer RGB mask in step with the layer state. PUT_LAYER_STATE
+    // assigns layer_state on the slave without firing a layer callback, and
+    // PUT_RGBLIGHT only re-sends when the master sets its change flags (cleared
+    // after the first successful push) -- so a half demoted at runtime by
+    // EH_SWAP_MASTER keeps its stale master-era mask and the two halves light up
+    // in different layer colours. layer_state tracks the master (assigned
+    // unconditionally whenever the master sends it), so re-derive the mask here
+    // whenever it changes: idempotent, self-healing, free while idle.
+    static layer_state_t last_rgb_layer_state = 0;
+    layer_state_t cur = layer_state | default_layer_state;
+    if (cur != last_rgb_layer_state) {
+        last_rgb_layer_state = cur;
+        layer_state_set_rgb(cur);
+    }
+#endif
+    // Runs on the slave every matrix scan: honour a deferred reset commit.
+    if (reset_pending && timer_elapsed32(reset_pending_since) > 100) {
+        mcu_reset();
+    }
+}
+
+#endif // EH_DUAL_HOST_ENABLE

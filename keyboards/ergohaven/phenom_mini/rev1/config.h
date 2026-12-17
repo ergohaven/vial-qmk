@@ -6,15 +6,21 @@
 
 #define EH_SHORT_PRODUCT_NAME "Phenom Mini"
 
+/* Dual-host: each half may be plugged into its own computer; see
+ * keyboards/ergohaven/src/eh_dual_host.c for the arbitration and swap logic. */
+#define EH_DUAL_HOST_ENABLE
+
 #define BOOTMAGIC_LITE_ROW          1
 #define BOOTMAGIC_LITE_COLUMN       5
 #define BOOTMAGIC_LITE_ROW_RIGHT    6
 #define BOOTMAGIC_LITE_COLUMN_RIGHT 5
 
-#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS
+#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_DUAL_HOST_KEYMAP_WRITE, RPC_DUAL_HOST_RESET
 
-// Phenom Mini split pointing settings occupy 40 bytes; QMK defaults to 32.
-#define RPC_M2S_BUFFER_SIZE 48
+// Phenom Mini split pointing settings occupy 40 bytes; dual-host keymap chunks use
+// up to RPC_M2S_BUFFER_SIZE bytes per transaction. The transaction table stores
+// sizes in uint8_t, so this must stay <= 255.
+#define RPC_M2S_BUFFER_SIZE 255
 
 /* Serial settings */
 #define SERIAL_USART_FULL_DUPLEX
@@ -22,6 +28,11 @@
 #define SERIAL_USART_RX_PIN GP1
 #define SPLIT_HAND_PIN      GP29
 #define SPLIT_WATCHDOG_ENABLE
+// Dual-host: give the peer half a longer window to enumerate on its own host.
+// With the split cable tied to a second PC, VBUS backfeed / ground coupling can
+// slow USB_ACTIVE; 2000 ms proved too short on hardware. Also widens
+// SPLIT_WATCHDOG_TIMEOUT (= SPLIT_USB_TIMEOUT + 100) accordingly.
+#define SPLIT_USB_TIMEOUT 5000
 #define SELECT_SOFT_SERIAL_SPEED 1
 
 #define ENCODER_A_PINS       { GP24 }

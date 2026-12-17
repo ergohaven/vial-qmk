@@ -207,6 +207,24 @@ void nvm_dynamic_keymap_read_buffer(uint32_t offset, uint32_t size, uint8_t *dat
     }
 }
 
+// Full dynamic region (keymap, encoders, QMK settings, tap dance, combos,
+// key overrides, macros) — used by the dual-host keymap sync.
+//
+// IMPORTANT: read_buffer/update_buffer take a RELATIVE offset (0 == first
+// keymap byte); they add DYNAMIC_KEYMAP_EEPROM_ADDR internally and are bounded
+// to the keymap matrix itself (DYNAMIC_KEYMAP_LAYER_COUNT*MATRIX_ROWS*MATRIX_COLS*2).
+// So the transfer window must be expressed in the same relative coordinates.
+// Encoders / QMK settings / tap-dance / combos / key-overrides / macros live
+// past that bound and are NOT reachable through these two helpers — syncing
+// them is a known PoC limitation (they would need their own per-region RPCs).
+uint32_t nvm_dynamic_keymap_transfer_start(void) {
+    return 0;
+}
+
+uint32_t nvm_dynamic_keymap_transfer_end(void) {
+    return (uint32_t)(DYNAMIC_KEYMAP_LAYER_COUNT * MATRIX_ROWS * MATRIX_COLS * 2) - 1;
+}
+
 void nvm_dynamic_keymap_update_buffer(uint32_t offset, uint32_t size, uint8_t *data) {
     uint16_t dynamic_keymap_eeprom_size = DYNAMIC_KEYMAP_LAYER_COUNT * MATRIX_ROWS * MATRIX_COLS * 2;
     void *   target                     = (void *)((uintptr_t)(DYNAMIC_KEYMAP_EEPROM_ADDR + offset));

@@ -31,11 +31,22 @@ static THD_FUNCTION(SlaveThread, arg) {
 /**
  * @brief Slave specific initializations.
  */
+static bool slave_thread_started = false;
+
+// Starts the responder thread on its own, without re-initializing the PIO
+// state machines. Used by runtime split role switches (dual-host arbitration)
+// where the hardware is already in the target role's state.
+void soft_serial_target_thread_start(void) {
+    if (slave_thread_started) {
+        return;
+    }
+    slave_thread_started = true;
+    chThdCreateStatic(waSlaveThread, sizeof(waSlaveThread), HIGHPRIO, SlaveThread, NULL);
+}
+
 void soft_serial_target_init(void) {
     serial_transport_driver_slave_init();
-
-    /* Start transport thread. */
-    chThdCreateStatic(waSlaveThread, sizeof(waSlaveThread), HIGHPRIO, SlaveThread, NULL);
+    soft_serial_target_thread_start();
 }
 
 /**
