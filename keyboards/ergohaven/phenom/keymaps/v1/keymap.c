@@ -24,7 +24,7 @@ KC_VOLD,  KC_VOLU,  _______,  _______,  _______,  KC_DEL,                       
     ),
 
     [_RAISE] = LAYOUT(
-_______,  _______,  KC_AT,    KC_DLR,   KC_HASH,  _______,                                _______,  _______,  KC_CIRC,  _______,  _______,  _______,
+EH_SWAP_MASTER,  _______,  KC_AT,    KC_DLR,   KC_HASH,  _______,                                _______,  _______,  KC_CIRC,  _______,  _______,  _______,
 _______,  _______,  KC_LT,    KC_EQL,   KC_GT,    KC_GRV,                                 _______,  KC_LBRC,  KC_UNDS,  KC_RBRC,  _______,  _______,
 _______,  KC_BSLS,  KC_LPRN,  KC_MINS,  KC_RPRN,  KC_PLUS,                                KC_PERC,  KC_LCBR,  KC_SCLN,  KC_RCBR,  KC_EXLM,  _______,
 _______,  _______,  KC_ASTR,  KC_COLN,  KC_SLSH,  _______,                                _______,  KC_PIPE,  KC_TILD,  KC_AMPR,  _______,  _______,
