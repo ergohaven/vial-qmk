@@ -89,10 +89,10 @@ class PublicationContract(unittest.TestCase):
         with self.assertRaises(publish.PublishError):
             publish.protection_checks(protection(), [{'type': 'pull_request'}])
 
-    def test_workflows_and_release_routes_are_not_replaced_by_the_local_publisher(self):
+    def test_source_publisher_keeps_local_checks_under_manual_workflow_policy(self):
         original = subprocess.check_output([
             'git', 'show', '8bd528239a8ae1bc0747af53a6f0ba5a32f63fbc:.github/workflows/ci.yml'], cwd=ROOT)
-        expected = original.replace(b'branches: [ergohaven]', b'branches: [main, ci/source-check]')
+        expected = original.replace(b'  pull_request:\n  push:\n    branches: [ergohaven]\n', b'')
         self.assertEqual((ROOT / '.github/workflows/ci.yml').read_bytes(), expected)
         self.assertEqual(publish.PRODUCTION, 'main')
         self.assertEqual(publish.LOCAL_CHECKS, (

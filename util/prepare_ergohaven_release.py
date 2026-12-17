@@ -77,6 +77,11 @@ def prepare(input_dir, output_dir, version, source_commit, allow_patch_version=F
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
         raise FileExistsError("Preserve the existing output; select an empty directory")
     output_dir.mkdir(parents=True, exist_ok=True)
+    checksum = "SHA256SUMS.txt"
+    assets[checksum] = "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+        for name, data in sorted(assets.items())
+    ).encode("ascii")
     outputs = []
     for name, data in sorted(assets.items()):
         path = output_dir / name

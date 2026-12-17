@@ -54,7 +54,7 @@ assert len(geometry['matrix_pins']['cols']) == 7
 inputs = [S / p for p in pins if ':' not in p]
 inputs += list((S / 'keyboards/ergohaven/sm62').glob('*.h'))
 inputs += [S / p for p in (
- 'quantum/via.h', 'quantum/via.c', 'quantum/vial.c', 'quantum/keycodes.h',
+ 'quantum/via.h', 'quantum/via.c', 'quantum/vial.c', 'quantum/vial_optional_actions.h', 'quantum/keycodes.h',
  'quantum/dynamic_keymap.c', 'quantum/nvm/eeprom/nvm_dynamic_keymap.c',
  'quantum/send_string/send_string_keycodes.h',
  'keyboards/ergohaven/sm62/macro_storage.c',
@@ -198,7 +198,8 @@ for name in ['QK_BOOTLOADER','QK_BOOT']:
  boot_declarations.append(matches[0])
 boot_constants='enum {\n'+ '\n'.join(boot_declarations)+'\n};\n'
 bridge+=stubs+constants+boot_constants+function(dk,'decode_keycode')+function(dk,'dynamic_keymap_read_byte')+'\n#ifdef SM62_MACRO_OVERLAY\n'+send_tail+'\n'+function(S/'quantum/vial.c','vial_keycode_firewall')+function(S/'quantum/vial.c','vial_handle_cmd')+function(via,'sm62_packet_mutates_storage')+function(via,'raw_hid_receive')
-text=pre+enums+backend+bridge+(R/'test_macro_storage.c').read_text()
+optional_actions_header = json.dumps(str(S / 'quantum/vial_optional_actions.h'))
+text=pre+f'#include {optional_actions_header}\n'+enums+backend+bridge+(R/'test_macro_storage.c').read_text()
 p=O/'test.c';p.write_text(text)
 flags=['-std=gnu11','-O2','-g','-Wall','-Wextra','-Werror','-DSM62_FLASH_NATIVE_TEST','-DSM62_MACRO_OVERLAY','-DSM62_OLD_RENDERER=1','-DKEYBOARD_ergohaven_sm62','-DSM62_VIAL_LEGACY_EXTENSION','-DVIAL_ENABLE','-DPICO_FLASH_SIZE_BYTES=4194304','-DWEAR_LEVELING_BACKING_SIZE=16384','-DSM62_CODE_FLASH_LIMIT=0x1f2000','-I'+str(O),'-I'+str(K),'-I'+str(S/'platforms/chibios/drivers/wear_leveling')]
 cmd=['gcc',*flags,str(p),str(K/'flash_gate.c'),'-o',str(O/'test')]

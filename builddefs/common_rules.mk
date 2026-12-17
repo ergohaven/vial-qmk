@@ -265,10 +265,16 @@ BEGIN = gccversion sizebefore
 # Link: create ELF output file from object files.
 .SECONDARY : $(BUILD_DIR)/$(TARGET).elf
 .PRECIOUS : $(OBJ)
-# Note the obj.txt depeendency is there to force linking if a source file is deleted
+# Keep the object list in a GCC response file: long external BUILD_DIR paths
+# can otherwise exceed the shell's argument length limit on larger keymaps.
+ifeq ($(QMK_LINK_RESPONSE_FILE),yes)
+LINK_OBJECTS = @$(MASTER_OUTPUT)/obj.txt
+else
+LINK_OBJECTS = $(call uniq,$(OBJ))
+endif
 %.elf: $(OBJ) $(MASTER_OUTPUT)/cflags.txt $(MASTER_OUTPUT)/ldflags.txt $(MASTER_OUTPUT)/obj.txt | $(BEGIN)
 	@$(SILENT) || printf "$(MSG_LINKING) $@" | $(AWK_CMD)
-	$(eval CMD=MAKE=$(MAKE) $(CC) $(ALL_CFLAGS) $(call uniq,$(OBJ)) --output $@ $(LDFLAGS))
+	$(eval CMD=MAKE=$(MAKE) $(CC) $(ALL_CFLAGS) $(LINK_OBJECTS) --output $@ $(LDFLAGS))
 	@$(BUILD_CMD)
 
 
@@ -343,7 +349,12 @@ endef
 
 .PRECIOUS: $(MASTER_OUTPUT)/obj.txt
 $(MASTER_OUTPUT)/obj.txt: $(MASTER_OUTPUT)/force
+ifeq ($(QMK_LINK_RESPONSE_FILE),yes)
+	$(file >$@.tmp,$(call uniq,$(OBJ)))
+	cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
+else
 	echo '$(OBJ)' | cmp -s - $@ || echo '$(OBJ)' > $@
+endif
 
 .PRECIOUS: $(MASTER_OUTPUT)/ldflags.txt
 $(MASTER_OUTPUT)/ldflags.txt: $(MASTER_OUTPUT)/force

@@ -19,52 +19,15 @@ def scope_module():
     return scope
 
 
-def publisher_before_packaging(text, path):
-    name = Path(path).name
-    if name == 'release.yml':
-        # Reverse only the owner-authorized publisher credential change.
-        guard = '''      - name: Verify release publisher
-        env:
-          GH_TOKEN: ${{ secrets.ERGOHAVEN_RELEASE_TOKEN }}
-        run: |
-          test -n "$GH_TOKEN"
-          test "$(gh api user --jq .login)" = kissetfall
-
-'''
-        token = '          token: ${{ secrets.ERGOHAVEN_RELEASE_TOKEN }}\n'
-        if text.count(guard) != 1 or text.count(token) != 1:
-            raise AssertionError('Expected the verified kissetfall release publisher')
-        text = text.replace(guard, '', 1).replace(token, '', 1)
-    if name == 'pre-release.yml':
-        # Reverse only the separately approved routing change for the historical payload comparison.
-        trigger = 'on:\n  workflow_dispatch:\n'
-        if text.count(trigger) != 1:
-            raise AssertionError('Expected exactly one manual prerelease trigger')
-        text = text.replace(trigger, "on:\n  push:\n    branches: ['vial']\n", 1)
-    steps = {'release.yml': '      - name: Prepare release assets\n        env:\n          RELEASE_VERSION: ${{ github.ref_name }}\n          SOURCE_COMMIT: ${{ github.sha }}\n        run: |\n          python3 util/prepare_ergohaven_release.py \\\n            --input ergohaven_fw/ergohaven_fw \\\n            --output release_assets \\\n            --version "$RELEASE_VERSION" \\\n            --source-commit "$SOURCE_COMMIT" \\\n            --manifest "$RUNNER_TEMP/qmk-release-assets.json"\n\n', 'pre-release.yml': '      - name: Prepare release assets\n        env:\n          RELEASE_VERSION: latest\n          SOURCE_COMMIT: ${{ github.sha }}\n        run: |\n          python3 util/prepare_ergohaven_release.py \\\n            --input ergohaven_fw/ergohaven_fw \\\n            --output release_assets \\\n            --version "$RELEASE_VERSION" \\\n            --source-commit "$SOURCE_COMMIT" \\\n            --manifest "$RUNNER_TEMP/qmk-release-assets.json"\n\n'}
-    if name not in steps or text.count(steps[name]) != 1:
-        raise AssertionError('Expected exactly one reviewed packaging step')
-    replacement = "      - name: Configure\n        run: |\n          sudo apt-get install rename\n\n      - name: Rename\n        run: |\n          cd ergohaven_fw/ergohaven_fw\n          rename 's/(rev\\d_)//; s/ergohaven_/'${GITHUB_REF_NAME}'_'/ *.uf2\n\n" if name == 'release.yml' else ''
-    text = text.replace(steps[name], replacement, 1)
-    if name == 'pre-release.yml':
-        checkout = '      - name: Checkout\n        uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n\n'
-        if text.count(checkout) != 1:
-            raise AssertionError('Expected exactly one credential-free packager checkout')
-        text = text.replace(checkout, '', 1)
-    files = '            release_assets/*.uf2'
-    if text.count(files) != 1:
-        raise AssertionError('Expected only the reviewed supported-UF2 release glob')
-    return text.replace(files, '            ergohaven_fw/**/*.uf2', 1)
-
-
 class ReleaseScope(unittest.TestCase):
     def test_sm62_is_required_in_complete_official_matrix(self):
         scope = scope_module()
-        text = (ROOT / scope.WORKFLOW).read_text()
-        targets = [tuple(part.strip() for part in match.groups())
-                   for line in text.splitlines() if (match := scope.MATRIX_ENTRY.match(line))]
+        result = subprocess.run([sys.executable, '-B', 'util/ci_ergohaven_release_scope.py', '--matrix'],
+                                cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        targets = [(row['kb'], row['km']) for row in json.loads(result.stdout)['include']]
         self.assertIn(('ergohaven/sm62', 'v1'), scope.REQUIRED_RELEASE_TARGETS)
-        self.assertEqual(set(targets), scope.REQUIRED_RELEASE_TARGETS)
+        self.assertEqual(tuple(targets), tuple(sorted(scope.REQUIRED_RELEASE_TARGETS)))
         self.assertEqual(len(targets), 6)
         self.assertEqual(len(set(targets)), 6)
         names = [kb.replace('/', '_') + '_' + km + '.uf2' for kb, km in targets]
@@ -264,15 +227,6 @@ class ReleasePublication(unittest.TestCase):
             for bullet in body.splitlines():
                 if bullet.startswith('- '):
                     self.assertIn(bullet, notes)
-        publisher = (ROOT / '.github/workflows/release.yml').read_bytes()
-        original_publisher = subprocess.check_output(
-            ['git', 'show', baseline + ':.github/workflows/release.yml'], cwd=ROOT)
-        self.assertEqual(publisher.count(b'uses: ./.github/workflows/release-validation.yml'), 1)
-        restored = publisher_before_packaging(publisher.decode(), 'release.yml').encode().replace(
-            b'uses: ./.github/workflows/release-validation.yml',
-            b'uses: ./.github/workflows/build-ergohaven.yml')
-        self.assertEqual(restored, original_publisher)
-        self.assertIn(b'draft: true', publisher)
 
 
 if __name__ == '__main__':

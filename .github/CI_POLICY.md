@@ -1,11 +1,12 @@
 # Shared CI policy interface
 
-The ordinary Ergohaven artifact build does not call this planner. Manual
-`build-ergohaven.yml` runs native firmware compilation only; production push/PR
-contracts stay in `ci.yml`. Release/pre-release callers use
-`release-validation.yml` and unconditionally require both complete profiles.
-The helper interface below remains available, with its offline regression
-coverage and source/proof safety checks unchanged.
+Ergohaven firmware builds, checks and release preparation run locally. Neither
+branch or tag pushes nor PR events trigger repository workflows. The retained
+`ci.yml` and `phenom-settings.yml` workflows are disabled on GitHub; run their
+checks locally. See [local release preparation](../readme.md#preparing-a-release).
+
+No current workflow calls the shared helper below or issues hosted validation
+proofs. The interface and its offline regression tests remain available.
 
 Requires Python 3.9+ (stdlib), Git, and checkout with `fetch-depth: 0`.
 Run from the repository root. The helper never writes GitHub statuses or checks.

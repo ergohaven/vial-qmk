@@ -37,9 +37,7 @@ Device sources are in [keyboards/ergohaven](keyboards/ergohaven/). The [release-
 
 ## Building firmware
 
-Maintainers can run the [Build Ergohaven workflow](https://github.com/ergohaven/vial-qmk/actions/workflows/build-ergohaven.yml) to produce test firmware for the current release targets without publishing a release.
-
-For local builds, install the QMK CLI and use the ARM toolchain pinned in [the build workflow](.github/workflows/build-ergohaven.yml). From the repository root, initialize the submodules and compile the required target. For example, to build Phenom:
+Use the QMK CLI, GNU Make 4 or newer, and the [pinned ARM toolchain](#arm-toolchain). Install `qmk` and `requirements.txt` in a Python environment outside the checkout. From the repository root, initialize the pinned submodules and compile the target you want to test. For example, to build Phenom:
 
 ```sh
 git submodule update --init --recursive
@@ -51,6 +49,32 @@ List the official keyboard and keymap combinations with:
 ```sh
 python3 util/ci_ergohaven_release_scope.py --matrix
 ```
+
+### ARM toolchain
+
+Use QMK ARM GCC **15.2.0** from the `qmk/qmk_toolchains` release `v15.2.0-1`. On Linux x86-64, verify the archive before extracting it into a new directory:
+
+```sh
+archive=qmk_toolchains-gcc15.2.0-host_linuxX64.tar.zst
+curl -fLO "https://github.com/qmk/qmk_toolchains/releases/download/v15.2.0-1/$archive"
+printf '%s  %s\n' 6b136919e3526f3f373e91f7d011a006e968a3169262d33cf6efa3e6c605c3ca "$archive" | sha256sum --check --strict
+```
+
+After the checksum passes, extract the archive with `tar --zstd`, put the extracted `bin` directory first on `PATH`, and verify `arm-none-eabi-gcc -dumpfullversion` prints `15.2.0`.
+
+### Preparing a release
+
+1. Use a clean checkout of the exact release commit, with all submodules at their pinned commits. Confirm the firmware version and changelog match the intended release. Run the [local release qualification checks](tests/ergohaven/README.md#local-release-qualification) on that commit.
+2. Build and stage the six official targets in a new directory outside the checkout (use the actual version in place of `1.0`):
+
+   ```sh
+   python3 -B util/build_ergohaven_release.py --version 1.0 --output /absolute/path/to/qmk-1.0 --jobs 4
+   (cd /absolute/path/to/qmk-1.0/assets && sha256sum --check SHA256SUMS.txt)
+   ```
+
+3. Keep `manifest.json` as a local record of the source commit, compiler and asset hashes. Review `release-notes.md`. When publishing is authorized, create a draft GitHub release for the manifest's exact source commit and attach only the seven files in `assets/`: six UF2s and `SHA256SUMS.txt`. Verify the draft before publishing. The script does not create tags, contact GitHub or upload files.
+
+Run all checks and builds locally. The remaining check workflows are disabled on GitHub; no push, tag or pull request starts a build.
 
 ## Upstream and license
 

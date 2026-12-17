@@ -2,27 +2,6 @@ name: Phenom settings regressions
 
 on:
   workflow_dispatch:
-  push:
-    branches: ['**']
-    paths:
-      - 'keyboards/ergohaven/src/eh_pointing.c'
-      - 'keyboards/ergohaven/src/eh_pointing.h'
-      - 'keyboards/ergohaven/src/json/*phenom*.json'
-      - 'keyboards/ergohaven/phenom*/**'
-      - 'tests/ergohaven/test_phenom_encoder_step_only.py'
-      - 'tests/ergohaven/test_phenom_normal_actions.py'
-      - 'tests/ergohaven/test_phenom_timeout20.py'
-      - '.github/workflows/phenom-settings.yml'
-  pull_request:
-    paths:
-      - 'keyboards/ergohaven/src/eh_pointing.c'
-      - 'keyboards/ergohaven/src/eh_pointing.h'
-      - 'keyboards/ergohaven/src/json/*phenom*.json'
-      - 'keyboards/ergohaven/phenom*/**'
-      - 'tests/ergohaven/test_phenom_encoder_step_only.py'
-      - 'tests/ergohaven/test_phenom_normal_actions.py'
-      - 'tests/ergohaven/test_phenom_timeout20.py'
-      - '.github/workflows/phenom-settings.yml'
 
 permissions:
   contents: read

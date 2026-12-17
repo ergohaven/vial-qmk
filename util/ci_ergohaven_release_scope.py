@@ -9,10 +9,8 @@ import re
 import sys
 
 
-WORKFLOW = Path(".github/workflows/release-validation.yml")
 KEYBOARDS_ROOT = Path("keyboards")
 ERGOHAVEN_ROOT = KEYBOARDS_ROOT / "ergohaven"
-MATRIX_ENTRY = re.compile(r"^\s*-\s*\{\s*kb:\s*([^,]+),\s*km:\s*([^}]+)\}\s*$")
 
 # Maintainer keymaps and excluded variants of supported devices stay active.
 # Retired device sources are frozen separately, outside QMK discovery.
@@ -54,18 +52,15 @@ RETIRED_RELEASE_TARGETS = {
     ("ergohaven/velvet/rev3", "v3"),
 }
 
-# This is the complete official release matrix. Keeping it independent from
-# the workflow makes accidental target removal a CI failure rather than a
-# silently smaller release.
-REQUIRED_RELEASE_TARGETS = {
+# Single inventory for local compilation, packaging and --matrix.
+REQUIRED_RELEASE_TARGETS = (
     ("ergohaven/macropad/rev2", "v2"),
-
     ("ergohaven/macropad/rev3", "v3"),
     ("ergohaven/phenom/rev1", "v1"),
     ("ergohaven/phenom_micro/rev1", "v1"),
     ("ergohaven/phenom_mini/rev1", "v1"),
     ("ergohaven/sm62", "v1"),
-}
+)
 
 
 ARCHIVE_ROOT = Path("archive/ergohaven")
@@ -173,15 +168,9 @@ def main(*, matrix=False):
     except (OSError, ValueError, KeyError, TypeError) as error:
         print("Invalid frozen device archive: {}".format(error))
         return 1
-    workflow_text = WORKFLOW.read_text(encoding="utf-8")
-    targets = []
-    for line in workflow_text.splitlines():
-        match = MATRIX_ENTRY.match(line)
-        if match:
-            targets.append((match.group(1).strip(), match.group(2).strip()))
-
+    targets = sorted(REQUIRED_RELEASE_TARGETS)
     if not targets:
-        print("No Ergohaven release targets found in {}".format(WORKFLOW))
+        print("No Ergohaven release targets")
         return 1
 
     target_set = set(targets)
@@ -191,21 +180,8 @@ def main(*, matrix=False):
         for keyboard, keymap in sorted(retired_targets):
             print("  {}:{}".format(keyboard, keymap))
     if len(targets) != len(target_set):
-        print("Duplicate Ergohaven release targets found in {}".format(WORKFLOW))
+        print("Duplicate Ergohaven release targets")
         return 1
-
-    missing_targets = REQUIRED_RELEASE_TARGETS - target_set
-    unexpected_targets = target_set - REQUIRED_RELEASE_TARGETS
-
-    if missing_targets:
-        print("Required Ergohaven release targets missing from the workflow:")
-        for keyboard, keymap in sorted(missing_targets):
-            print("  {}:{}".format(keyboard, keymap))
-
-    if unexpected_targets:
-        print("Undocumented Ergohaven release targets found in the workflow:")
-        for keyboard, keymap in sorted(unexpected_targets):
-            print("  {}:{}".format(keyboard, keymap))
 
     represented = set()
     unresolved = []
@@ -235,7 +211,7 @@ def main(*, matrix=False):
         for path in sorted(stale_exclusions):
             print("  {}".format(path))
 
-    if retired_targets or missing_targets or unexpected_targets or unresolved or missing or stale_exclusions:
+    if retired_targets or unresolved or missing or stale_exclusions:
         return 1
 
     if matrix:

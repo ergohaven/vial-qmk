@@ -69,21 +69,20 @@ additional fault models, not equivalent to ordinary interrupted power. No test
 claims ARM linking/size, USB driver integration, real LVGL
 rendering, physical scan/encoder cadence, watchdog timing or flash endurance.
 
-## Complete CI wave
+## Source checks
 
-`build-ergohaven.yml` is the ordinary manual firmware build. It compiles the
-official targets natively on Ubuntu, uploads UF2 files and merges successful
-output into `ergohaven_fw`. It does not run Docker, the native regression wave
-or policy/proof reuse. The matrix comes from
-`util/ci_ergohaven_release_scope.py --matrix`; do not maintain a second target list.
-Use the checksummed ARM toolchain pinned by that workflow. Keep its release URL,
-SHA-256 and compiler-version check aligned when updating it; do not change
-firmware features or flash/storage reservations to accommodate a compiler change.
+Pull requests and branch or tag pushes do not trigger checks. The retained
+`ci.yml` and `phenom-settings.yml` workflows are disabled on GitHub. Run the
+source checks and focused Phenom regressions locally from the repository root:
 
-Pull requests and pushes to `main` or `ci/source-check` retain the lightweight
-UID and workflow contracts in `ci.yml` when GitHub Actions is available. These
-remote checks are not a source-publication dependency. From a clean, committed
-canonical `main`, run:
+```sh
+python3 -B util/ci_vial_verify_uid.py
+python3 -B -m unittest discover -s .github/scripts -p 'test_*.py' -v
+(cd tests/ergohaven && python3 -B -m unittest -v test_phenom_encoder_step_only test_phenom_normal_actions test_phenom_timeout20)
+```
+
+When a source push is authorized, run the publisher from clean, committed
+canonical `main`:
 
 ```sh
 python3 -B util/publish_ergohaven.py
@@ -101,22 +100,20 @@ publisher never changes repository protection itself. Local checks do not impose
 a server-side check requirement on other contributors; use this publisher for
 maintained source updates. This path does not dispatch a firmware or native build.
 
-Tagged releases and manually requested pre-releases use `release-validation.yml`.
-It requires the complete official container firmware matrix, pinned-LVGL native
-wave, required-result gate and source-bound proof uploads. Both release profiles
-are unconditional; caller events and previous PR proofs cannot turn a release
-into partial qualification. `product-scope.yml` verifies the Ergohaven-only
-namespace, frozen archive, release inventory and active Vial UIDs. The final
-release gate requires both complete product qualification and product-scope
-success. Foreign-keyboard mass compilation is not part of this product-only fork.
+## Local release qualification
 
-To run the same serial native wave locally, read
-[the focused Macropad CLI contract](README.macropad.md), then use external output
-and the exact pinned LVGL checkout:
+Before publishing a release, run the source checks above and the complete native
+wave below on the same clean firmware commit. Then [prepare the release locally](../../readme.md#preparing-a-release).
+The release command checks the product namespace, frozen archive, release
+inventory and active Vial UIDs before building the full official matrix. A
+successful build does not replace the native wave.
+
+Read [the focused Macropad CLI contract](README.macropad.md). Use a new external
+output directory and the `lib/lvgl` checkout pinned by the release commit:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/ergohaven -p test_run_ci.py -v
-PYTHONDONTWRITEBYTECODE=1 python3 tests/ergohaven/run_ci.py /absolute/scratch/ci-native --lvgl /path/to/pinned/lvgl
+PYTHONDONTWRITEBYTECODE=1 python3 tests/ergohaven/run_ci.py /absolute/scratch/ci-native --lvgl ./lib/lvgl
 ```
 
 The wave runs serially, including shared and split RGB-layer regressions. SM62
