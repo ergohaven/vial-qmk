@@ -6,15 +6,21 @@
 
 #define EH_SHORT_PRODUCT_NAME "Phenom"
 
+/* Dual-host: each half may be plugged into its own computer; see
+ * keyboards/ergohaven/src/eh_dual_host.c for the arbitration and swap logic. */
+#define EH_DUAL_HOST_ENABLE
+
 #define BOOTMAGIC_LITE_ROW          0
 #define BOOTMAGIC_LITE_COLUMN       0
 #define BOOTMAGIC_LITE_ROW_RIGHT    6
 #define BOOTMAGIC_LITE_COLUMN_RIGHT 0
 
-#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_PHENOM_RUEN_GEOMETRY
+#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_DUAL_HOST_KEYMAP_WRITE, RPC_DUAL_HOST_RESET, RPC_RUEN_GEOMETRY
 
-// Phenom split pointing settings occupy 40 bytes; QMK defaults to 32.
-#define RPC_M2S_BUFFER_SIZE 48
+// Phenom split pointing settings occupy 40 bytes; dual-host keymap chunks use
+// up to RPC_M2S_BUFFER_SIZE bytes per transaction. The transaction table stores
+// sizes in uint8_t, so this must stay <= 255.
+#define RPC_M2S_BUFFER_SIZE 255
 
 /* Serial settings */
 #define SERIAL_USART_FULL_DUPLEX
@@ -67,6 +73,7 @@
 #define VIA_EEPROM_LAYOUT_OPTIONS_DEFAULT 0x80444494
 
 #define POINTING_DEVICE_AUTO_MOUSE_ENABLE
+#define AUTO_MOUSE_LAYER_KEY_RESET
 #define AUTO_MOUSE_DEFAULT_LAYER 4
 #define POINTING_DEVICE_DEBUG
 

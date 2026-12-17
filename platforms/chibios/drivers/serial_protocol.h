@@ -25,6 +25,12 @@ void serial_transport_driver_slave_init(void);
 void serial_transport_driver_master_init(void);
 
 /**
+ * @brief Starts the slave responder thread on its own, without re-initializing
+ * the transport driver. Used for runtime split role switches (dual-host).
+ */
+void soft_serial_target_thread_start(void);
+
+/**
  * @brief  Blocking receive of size * bytes.
  *
  * @return true Receive success.

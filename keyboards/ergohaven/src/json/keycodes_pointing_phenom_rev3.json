@@ -1,7 +1,7 @@
 ,{"name": "EH_L_SNP", "shortName": "Left\nSniper", "title": "Set left pointing device to sniper mode"}
 ,{"name": "EH_L_SCR", "shortName": "Left\nScroll", "title": "Set left pointing device to scroll mode"}
 ,{"name": "EH_L_TXT", "shortName": "Left\nText", "title": "Set left pointing device to text mode"}
-,{"name": "EH_RSRV5", "shortName": "", "title": "Not using"}
+,{"name": "EH_SWAP_MASTER", "shortName": "Swap\nHost", "title": "Swap master half (dual host)"}
 ,{"name": "EH_RSRV6", "shortName": "", "title": "Not using"}
 ,{"name": "EH_RSRV7", "shortName": "", "title": "Not using"}
 ,{"name": "EH_LED_BL", "shortName": "", "title": "Not using"}

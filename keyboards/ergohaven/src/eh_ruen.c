@@ -3,15 +3,14 @@
 #include "hid.h"
 #include "eeconfig.h"
 
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#if defined(EH_RUEN_MIGRATE_TRIAL_GEOMETRY) || (defined(EH_UNIVERSAL_SYMBOLS) && defined(SPLIT_KEYBOARD))
+#    define RUEN_GEOMETRY_WIRE_TAG 0x55530100u
+#endif
+
+#if defined(EH_UNIVERSAL_SYMBOLS) && defined(SPLIT_KEYBOARD)
 #    include "transactions.h"
 #    include "split_util.h"
 #    include "eh_split_sync.h"
-// Core user scalar is unused on these exact boards (EECONFIG_USER_DATA_SIZE=0).
-// Tagged v1 avoids interpreting old/uninitialized RuEn padding as an option;
-// no EEPROM block sizes, offsets, versions or module layout bits change.
-#    define RUEN_GEOMETRY_TAG 0x55530100u
-static uint8_t ruen_geometry;
 static bool geometry_synced_valid;
 static uint8_t geometry_synced;
 
@@ -19,16 +18,15 @@ static void ruen_geometry_rpc(uint8_t in_len, const void *in_data, uint8_t out_l
     if (in_len != sizeof(uint32_t) || in_data == NULL) return;
     uint32_t raw;
     memcpy(&raw, in_data, sizeof(raw));
-    if ((raw & ~1u) != RUEN_GEOMETRY_TAG) return;
-    if (set_ruen_geometry(raw & 1u) && get_ruen_geometry() == (raw & 1u) && eeconfig_read_user() == raw) {
+    if ((raw & ~1u) != RUEN_GEOMETRY_WIRE_TAG) return;
+    if (set_ruen_geometry(raw & 1u)) {
         eh_sync_settings_ack(out_len, out_data);
     }
 }
 
 static void ruen_geometry_sync(void) {
     static uint32_t last_sync;
-    if (!is_keyboard_master()) return;
-    if (!is_transport_connected()) {
+    if (!is_keyboard_master() || !is_transport_connected()) {
         geometry_synced_valid = false;
         return;
     }
@@ -36,21 +34,9 @@ static void ruen_geometry_sync(void) {
     last_sync = timer_read32();
     uint8_t geometry = get_ruen_geometry();
     if (geometry_synced_valid && geometry_synced == geometry) return;
-    uint32_t raw = RUEN_GEOMETRY_TAG | geometry;
-    geometry_synced_valid = eh_sync_settings(RPC_PHENOM_RUEN_GEOMETRY, sizeof(raw), &raw);
+    uint32_t raw = RUEN_GEOMETRY_WIRE_TAG | geometry;
+    geometry_synced_valid = eh_sync_settings(RPC_RUEN_GEOMETRY, sizeof(raw), &raw);
     if (geometry_synced_valid) geometry_synced = geometry;
-}
-
-uint8_t get_ruen_geometry(void) {
-    return ruen_geometry;
-}
-
-bool set_ruen_geometry(uint8_t geometry) {
-    if (geometry > 1) return false;
-    ruen_geometry = geometry;
-    uint32_t raw = RUEN_GEOMETRY_TAG | geometry;
-    if (eeconfig_read_user() != raw) eeconfig_update_user(raw);
-    return true;
 }
 #endif
 
@@ -66,6 +52,32 @@ kb_settings_ruen_t kb_settings_ruen;
 
 static_assert(KB_SETTINGS_RUEN_SIZE == sizeof(kb_settings_ruen_t), "Invalid KB_SETTINGS_RUEN_SIZE");
 
+#ifdef EH_UNIVERSAL_SYMBOLS
+// Only bits 0..2 of this four-byte block had meaning. Use bit 3 for ISO
+// and require the complete tag in bits 4..31 (old padding may be arbitrary).
+// Do not change NVM offsets, block sizes or the independent core user word.
+#    define RUEN_LEGACY_FLAGS 0x07u
+#    define RUEN_GEOMETRY_ISO 0x08u
+#    define RUEN_GEOMETRY_TAG 0x55530100u
+#    define RUEN_GEOMETRY_TAG_MASK (~(RUEN_LEGACY_FLAGS | RUEN_GEOMETRY_ISO))
+
+uint8_t get_ruen_geometry(void) {
+    return (kb_settings_ruen.raw & RUEN_GEOMETRY_TAG_MASK) == RUEN_GEOMETRY_TAG && (kb_settings_ruen.raw & RUEN_GEOMETRY_ISO);
+}
+
+bool set_ruen_geometry(uint8_t geometry) {
+    if (geometry > 1) return false;
+    uint32_t raw = (kb_settings_ruen.raw & RUEN_LEGACY_FLAGS) | RUEN_GEOMETRY_TAG | (geometry ? RUEN_GEOMETRY_ISO : 0);
+    if (kb_settings_ruen.raw == raw) return true;
+    eeconfig_update_kb_datablock(&raw, KB_SETTINGS_RUEN_OFFSET, sizeof(raw));
+    uint32_t saved;
+    eeconfig_read_kb_datablock(&saved, KB_SETTINGS_RUEN_OFFSET, sizeof(saved));
+    if (saved != raw) return false;
+    kb_settings_ruen.raw = saved;
+    return true;
+}
+#endif
+
 void kb_settings_ruen_update(kb_settings_ruen_t new_config) {
     if (new_config.raw != kb_settings_ruen.raw) {
         kb_settings_ruen = new_config;
@@ -76,19 +88,26 @@ void kb_settings_ruen_update(kb_settings_ruen_t new_config) {
 
 void kb_settings_ruen_init(void) {
     eeconfig_read_kb_datablock(&kb_settings_ruen, KB_SETTINGS_RUEN_OFFSET, sizeof(kb_settings_ruen_t));
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
-    uint32_t raw = eeconfig_read_user();
-    ruen_geometry = (raw & ~1u) == RUEN_GEOMETRY_TAG ? raw & 1u : 0;
+#ifdef EH_RUEN_MIGRATE_TRIAL_GEOMETRY
+    // Phenom test builds stored the selector in the user word. Read that
+    // exact format only until the RuEn block has its own tag; never write it.
+    if ((kb_settings_ruen.raw & RUEN_GEOMETRY_TAG_MASK) != RUEN_GEOMETRY_TAG) {
+        uint32_t trial = eeconfig_read_user();
+        if ((trial & ~1u) == RUEN_GEOMETRY_WIRE_TAG) set_ruen_geometry(trial & 1u);
+    }
+#endif
+#if defined(EH_UNIVERSAL_SYMBOLS) && defined(SPLIT_KEYBOARD)
     geometry_synced_valid = false;
-    transaction_register_rpc(RPC_PHENOM_RUEN_GEOMETRY, ruen_geometry_rpc);
+    transaction_register_rpc(RPC_RUEN_GEOMETRY, ruen_geometry_rpc);
 #endif
 }
 
 void kb_settings_ruen_reset(void) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
-    set_ruen_geometry(0);
+    kb_settings_ruen_t default_config = {.raw = 0};
+#ifdef EH_UNIVERSAL_SYMBOLS
+    // Prevent re-importing the trial value after explicitly resetting to ANSI.
+    default_config.raw = RUEN_GEOMETRY_TAG;
 #endif
-    kb_settings_ruen_t default_config;
     default_config.ruen_toggle_mode = TG_DEFAULT;
     default_config.ruen_mac_layout  = false;
     kb_settings_ruen_update(default_config);
@@ -107,7 +126,7 @@ static bool should_revert_ru = false;
 static bool english_word = false;
 
 void set_lang(uint8_t lang) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
     // A companion observation queued before this firmware request cannot
     // acknowledge it (the legacy layout report carries no generation ID).
     get_hid_data()->layout_changed = false;
@@ -116,14 +135,14 @@ void set_lang(uint8_t lang) {
     switch (get_ruen_toggle_mode()) {
         case TG_DEFAULT:
             if (cur_lang == lang) return;
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             uint8_t weak_mods = get_weak_mods();
             uint8_t oneshot_mods = get_oneshot_mods();
             clear_weak_mods();
             clear_oneshot_mods();
 #endif
             if (mods != 0) del_mods(mods);
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             // register_code sends raw HID modifiers: do not compensate twice
             // for the global Ctrl/GUI swap or change ordinary key behavior.
             if (get_ruen_mac_layout()) {
@@ -142,12 +161,12 @@ void set_lang(uint8_t lang) {
                 unregister_code(KC_LGUI);
                 wait_ms(50);
             }
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             set_weak_mods(weak_mods);
             set_oneshot_mods(oneshot_mods);
 #endif
             if (mods != 0) add_mods(mods);
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             send_keyboard_report();
 #endif
             break;
@@ -159,7 +178,7 @@ void set_lang(uint8_t lang) {
             break;
         case TG_M1M2:
             if (lang == LANG_EN) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
                 // LG_NUM can visit Russian while a temporary-English revert
                 // is pending. The pending flag is not the current host phase.
                 if (!should_revert_ru || cur_lang != LANG_EN) {
@@ -203,7 +222,7 @@ bool get_ruen_mac_layout(void) {
 }
 
 void lang_toggle(void) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
     // Temporary English still belongs to a logical Russian selection.
     // Toggle commits English instead of toggling it back to Russian.
     if (should_revert_ru) {
@@ -219,7 +238,7 @@ void lang_toggle(void) {
 }
 
 void lang_sync(void) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
     should_revert_ru = false;
     get_hid_data()->layout_changed = false;
 #endif
@@ -267,7 +286,7 @@ bool pre_process_record_ruen(uint16_t keycode, keyrecord_t *record) {
             }
             break;
         case LG_SET_EN:
-#ifndef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifndef EH_UNIVERSAL_SYMBOLS
         case LG_TOGGLE:
 #endif
             if (should_revert_ru) {
@@ -313,7 +332,7 @@ bool process_russian_letter(uint8_t keycode) {
 }
 
 bool process_record_ruen(uint16_t keycode, keyrecord_t *record) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
     if (LG_EXT_START <= keycode && keycode < LG_EXT_END) {
         if (record->event.pressed) {
             static const uint16_t symbols[] = {KC_EXLM, KC_LPRN, KC_RPRN, KC_MINUS, KC_PLUS, KC_ASTR, KC_EQUAL, KC_BSLS, KC_UNDS};
@@ -352,14 +371,14 @@ bool process_record_ruen(uint16_t keycode, keyrecord_t *record) {
             return false;
 
         case LG_SET_EN:
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             should_revert_ru = false;
 #endif
             set_lang(LANG_EN);
             return false;
 
         case LG_SET_RU:
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             should_revert_ru = false;
 #endif
             set_lang(LANG_RU);
@@ -418,7 +437,7 @@ bool process_record_ruen(uint16_t keycode, keyrecord_t *record) {
                 set_lang(LANG_EN);
                 should_revert_ru = true;
             }
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
             if (get_ruen_mac_layout() && get_ruen_geometry() && (keycode == LG_GRAVE || keycode == LG_TILD)) {
                 tap_code16(keycode == LG_GRAVE ? KC_NUBS : S(KC_NUBS));
             } else
@@ -482,7 +501,7 @@ bool process_record_ruen(uint16_t keycode, keyrecord_t *record) {
 }
 
 void housekeeping_task_ruen(void) {
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#if defined(EH_UNIVERSAL_SYMBOLS) && defined(SPLIT_KEYBOARD)
     ruen_geometry_sync();
 #endif
     if (timer_elapsed32(revert_time) < 500) return;

@@ -9,6 +9,7 @@
 #endif
 #include "src/display/eh_display.h"
 #include "src/eh_pointing.h"
+#include "src/eh_dual_host.h"
 #include "hid.h"
 #include "version.h"
 
@@ -147,6 +148,17 @@ void vial_get_unlock_combo_coords(uint8_t *rows, uint8_t *cols, size_t count) {
 #endif
 
 bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
+#ifdef EH_DUAL_HOST_ENABLE
+    // Intercept before the Entropy app-layout override below: that system
+    // rewrites record->keycode for physical keys it knows, which would hide
+    // EH_SWAP_MASTER from every later hook (process_record_kb included).
+    if (keycode == EH_SWAP_MASTER) {
+        if (record->event.pressed) {
+            eh_dual_host_request_swap();
+        }
+        return false; // never leak the swap hotkey to the host
+    }
+#endif
 #if defined(EH_HAS_DISPLAY) || defined(EH_APP_LAYOUT_ENABLE)
 #    if defined(ENCODER_ENABLE) && defined(ENCODER_MAP_ENABLE)
     if (IS_ENCODEREVENT(record->event) &&
@@ -258,6 +270,14 @@ bool encoder_update_kb(uint8_t index, bool clockwise) {
 #endif
 
 bool process_record_kb(uint16_t keycode, keyrecord_t* record) {
+#ifdef EH_DUAL_HOST_ENABLE
+    if (keycode == EH_SWAP_MASTER) {
+        if (record->event.pressed) {
+            eh_dual_host_request_swap();
+        }
+        return false; // never leak the swap hotkey to the host
+    }
+#endif
 #if defined(EH_APP_LAYOUT_ENABLE) && defined(COMBO_ENABLE)
     // Combo delays and replays candidate key events. Dispatch the Entropy
     // binding only after it has either rejected the combo or passed the key.
@@ -498,6 +518,10 @@ void matrix_scan_kb(void) { // The very important timer.
         }
     }
 
+#ifdef EH_DUAL_HOST_ENABLE
+    eh_dual_host_task();
+#endif
+
     matrix_scan_user();
 }
 
@@ -544,6 +568,9 @@ void keyboard_post_init_kb(void) {
     transaction_register_rpc(RPC_SYNC_SPLIT_POINTING_SETTINGS, sync_split_pointing_settings_rpc);
     synced_pointing_settings_valid = false;
     synced_split_pointing_settings_valid      = false;
+#endif
+#ifdef EH_DUAL_HOST_ENABLE
+    eh_dual_host_post_init();
 #endif
 }
 

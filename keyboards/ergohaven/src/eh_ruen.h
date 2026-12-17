@@ -1,9 +1,8 @@
 #pragma once
 #include "ergohaven.h"
 
-// Deliberate family opt-in: HPD/SM62/macropad retain their existing policy.
-#if defined(KEYBOARD_ergohaven_phenom_rev1) || defined(KEYBOARD_ergohaven_phenom_mini_rev1) || defined(KEYBOARD_ergohaven_phenom_micro_rev1)
-#    define EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS
+#    define EH_UNIVERSAL_SYMBOLS
 #endif
 
 enum ruen_custom_keycodes {
@@ -69,11 +68,11 @@ enum ruen_custom_keycodes {
     LG_END,
 };
 
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
-// Append after EH_R_NORMAL (all three Phenom descriptors have 76 legacy slots).
+#ifdef EH_UNIVERSAL_SYMBOLS
+// Append after EH_R_NORMAL on Phenom, or after EH_STK_OFF on SM62/Macropad.
 // Never insert into LG_START..LG_END: those numeric IDs are saved in layouts.
 enum {
-    LG_EXT_START = QK_USER + 12,
+    LG_EXT_START = QK_KB + EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS,
     LG_EXLM = LG_EXT_START,
     LG_LPRN,
     LG_RPRN,
@@ -109,7 +108,7 @@ bool get_ruen_mac_layout(void);
 
 void kb_settings_ruen_init(void);
 
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
 uint8_t get_ruen_geometry(void);
 bool set_ruen_geometry(uint8_t geometry);
 #endif

@@ -68,10 +68,20 @@ enum custom_keycodes {
 
     EH_RSRV2 = QK_KB + 51,
     EH_RSRV3,
-    EH_RSRV4,
+    EH_RSRV4, // = EH_L_TXT (vendor left-pointing triplet, see src/eh_pointing.h)
     EH_RSRV5,
     EH_RSRV6,
     EH_RSRV7,
+
+#ifdef EH_DUAL_HOST_ENABLE
+    // Dual-host: swap which half is the USB master (src/eh_dual_host.c).
+    // MUST NOT alias EH_RSRV4: the vendor pointing triplet already occupies
+    // EH_RSRV2..EH_RSRV4 (EH_L_SNP/EH_L_SCR/EH_L_TXT), so EH_RSRV4 == EH_L_TXT
+    // and binding the swap hotkey there silently hijacked "Left Text". Use the
+    // free EH_RSRV5 gap instead. Gated so phenom_micro (EH_RSRV5 = HRM_LALT_LPRN)
+    // is unaffected.
+    EH_SWAP_MASTER = EH_RSRV5,
+#endif
 };
 
 // 1st layer on the cycle

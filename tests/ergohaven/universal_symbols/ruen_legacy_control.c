@@ -1,4 +1,4 @@
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
 #error unrelated board opted into new policy
 #endif
 int main(void) {

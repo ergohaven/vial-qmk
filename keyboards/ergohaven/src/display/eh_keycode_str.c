@@ -728,6 +728,12 @@ bool special_keycode_str(char *buf, uint16_t keycode) {
         case LG_RU_YO:
             sprintf(buf, "Ё");
             return true;
+#ifdef EH_UNIVERSAL_SYMBOLS
+        case LG_EXT_START ... LG_UNDS:
+            buf[0] = "!()-+*=\\_"[keycode - LG_EXT_START];
+            buf[1] = '\0';
+            return true;
+#endif
 
         default:
             return false;

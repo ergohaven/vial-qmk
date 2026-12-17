@@ -25,6 +25,9 @@
 void soft_serial_initiator_init(void);
 // target is interrupt accept side
 void soft_serial_target_init(void);
+// Starts the target (slave) responder thread without re-initializing the
+// driver; used for runtime split role switches (dual-host arbitration).
+void soft_serial_target_thread_start(void);
 
 bool soft_serial_transaction(int sstd_index);
 

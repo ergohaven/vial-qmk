@@ -434,7 +434,7 @@ static int ruen_macos_set(const qmk_settings_proto_t *proto, const void *setting
     return 0;
 }
 
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
 static int ruen_geometry_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
     if (maxsz < 1) return -1;
     *(uint8_t *)setting = get_ruen_geometry();
@@ -1702,7 +1702,7 @@ qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     DECLARE_SETTING(100, ruen_toggle_get, ruen_toggle_set),
     DECLARE_SETTING(101, ruen_macos_get, ruen_macos_set),
     DECLARE_SETTING(102, unicode_get, unicode_set),
-#ifdef EH_PHENOM_UNIVERSAL_SYMBOLS
+#ifdef EH_UNIVERSAL_SYMBOLS
     DECLARE_SETTING(103, ruen_geometry_get, ruen_geometry_set),
 #endif
 #if defined(EH_KEYBOARD_SPLIT_POINTING_V2)
