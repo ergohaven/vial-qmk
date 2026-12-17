@@ -84,6 +84,27 @@
 #define EH_RESOLVE_DEBOUNCE_MS 3000u
 #endif
 
+// Transaction id used to synchronise the persisted "preferred master" setting
+// from the outgoing master to its peer at swap time. The Phenom family reuses
+// RPC_PHENOM_CONFIG: housekeeping already pushes the whole VIA config word
+// master<->slave, so the preference bit piggybacks on it for free. A keyboard
+// without that word (sm62: VIA_EEPROM_LAYOUT_OPTIONS_SIZE defaults to 1, so the
+// preference bit would be silently dropped) defines its own id and syncs a
+// dedicated preference record instead. See SM62_DUAL_HOST_DESIGN.md.
+#ifndef EH_DUAL_HOST_CONFIG_RPC
+#define EH_DUAL_HOST_CONFIG_RPC RPC_PHENOM_CONFIG
+#endif
+
+// Keymap transfer direction at swap. Default (Phenom family): the outgoing
+// master PUSHES the dynamic keymap to the peer before committing the
+// preference, and the peer applies it straight from the RPC worker. Define
+// EH_DUAL_HOST_KEYMAP_PULL (sm62) to instead have the INCOMING master PULL the
+// keymap from the demoted peer after its own reboot: sm62's flash admission
+// forbids NVM writes from the RPC worker, so the peer cannot apply a push but
+// it can serve reads. The incoming master learns to pull from a
+// keymap_sync_needed flag carried in the preference record.
+//#define EH_DUAL_HOST_KEYMAP_PULL
+
 // Called from keyboard_post_init_kb: registers the dual-host RPC handlers.
 void eh_dual_host_post_init(void);
 

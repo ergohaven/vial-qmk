@@ -133,6 +133,10 @@ static void eh_dual_host_resolve_role(void) {
     }
 }
 
+#ifndef EH_DUAL_HOST_KEYMAP_PULL
+// Push the dynamic keymap matrix to the peer (Phenom family); the peer applies
+// it from the RPC worker via dual_host_keymap_write_rpc. Gated out when the
+// keyboard pulls instead (EH_DUAL_HOST_KEYMAP_PULL, sm62).
 static bool eh_dual_host_push_keymap(void) {
     static uint8_t buf[EH_KEYMAP_HDR_LEN + EH_KEYMAP_CHUNK];
     uint32_t start = nvm_dynamic_keymap_transfer_start();
@@ -156,6 +160,7 @@ static bool eh_dual_host_push_keymap(void) {
     }
     return true;
 }
+#endif // !EH_DUAL_HOST_KEYMAP_PULL
 
 static void eh_dual_host_perform_swap(void) {
     dprintln("EH dual-host: swap requested");
@@ -181,24 +186,30 @@ static void eh_dual_host_perform_swap(void) {
     //    macros are NOT carried over — a known PoC limitation.
     //    nvm_dynamic_keymap_update_buffer also applies the Vial-locked QK_BOOT
     //    scrub, so a locked peer receives QK_BOOT entries scrubbed — acceptable.
+#ifndef EH_DUAL_HOST_KEYMAP_PULL
     if (!eh_dual_host_push_keymap()) {
         dprintln("EH dual-host: swap aborted, keymap sync failed");
         return; // nothing committed; both halves keep old pref and keymap
     }
+#else
+    // sm62 (pull): nothing is pushed here. The incoming master pulls the keymap
+    // from the demoted peer after its own reboot, triggered by the
+    // keymap_sync_needed flag it is about to receive in the preference record.
+#endif
 
     // 3. Commit the preference: write it locally, then push the layout word to
     //    the peer. This is the commit point — everything after is best-effort.
     eh_dual_host_pref_write(new_pref);
     uint32_t raw = via_get_layout_options();
     uint8_t  ack = 0;
-    if (!transaction_rpc_exec(RPC_PHENOM_CONFIG, sizeof(raw), &raw, 1, &ack) || ack != 1) {
+    if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(raw), &raw, 1, &ack) || ack != 1) {
         // The peer did not take the new pref. Roll back locally and best-effort
         // re-push the OLD pref, so a lost ack after the peer DID commit cannot
         // leave the halves disagreeing (which would deadlock the next boot).
         dprintln("EH dual-host: swap aborted, peer refused the layout sync");
         eh_dual_host_pref_write(old_pref);
         uint8_t rb_ack = 0;
-        (void)transaction_rpc_exec(RPC_PHENOM_CONFIG, sizeof(old_raw), &old_raw, 1, &rb_ack);
+        (void)transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(old_raw), &old_raw, 1, &rb_ack);
         return;
     }
 
@@ -249,6 +260,10 @@ void eh_dual_host_task(void) {
     eh_dual_host_resolve_role();
 }
 
+#ifndef EH_DUAL_HOST_KEYMAP_PULL
+// Peer-side handler for the Phenom push: writes an incoming keymap chunk into
+// local NVM. Gated out when the keyboard pulls instead (sm62), where the peer
+// only serves reads and never writes NVM from the RPC worker.
 static void dual_host_keymap_write_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
     bool ok = false;
     if (in_len >= EH_KEYMAP_HDR_LEN && in_data != NULL) {
@@ -271,6 +286,7 @@ static void dual_host_keymap_write_rpc(uint8_t in_len, const void *in_data, uint
         ((uint8_t *)out_data)[0] = ok ? 1 : 0;
     }
 }
+#endif // !EH_DUAL_HOST_KEYMAP_PULL
 
 static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
     if (out_len >= 1 && out_data != NULL) {
@@ -282,7 +298,9 @@ static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out
 }
 
 void eh_dual_host_post_init(void) {
+#ifndef EH_DUAL_HOST_KEYMAP_PULL
     transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_WRITE, dual_host_keymap_write_rpc);
+#endif
     transaction_register_rpc(RPC_DUAL_HOST_RESET, dual_host_reset_rpc);
 }
 
