@@ -25,8 +25,9 @@ def source_commit():
     if checked_output('git', 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'):
         raise ValueError('Release builds require a clean, committed checkout and clean submodules')
     # Do not let ignored hand-written files under the source tree alter the build.
-    ignored = checked_output('git', 'ls-files', '-z', '--others', '--ignored', '--exclude-standard')
-    for path in ignored.split('\0') if ignored else ():
+    ignored = subprocess.check_output(['git', 'ls-files', '-z', '--others', '--ignored', '--exclude-standard'],
+                                      cwd=ROOT, text=True)
+    for path in ignored.split('\0')[:-1]:
         parts = Path(path).parts
         if ('__pycache__' in parts and path.endswith('.pyc')) or parts[0] == '.build':
             continue

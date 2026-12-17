@@ -93,6 +93,14 @@ class LocalRelease(unittest.TestCase):
         with patch.object(sys, 'path', [str(ROOT / 'util'), *sys.path]):
             return runpy.run_path(str(ROOT / 'util/build_ergohaven_release.py'))
 
+    def test_source_preflight_handles_git_nul_terminated_ignored_files(self):
+        source = self.load_builder()['source_commit']
+        with patch('subprocess.check_output', side_effect=[SHA, '', 'util/__pycache__/example.pyc\0', '']):
+            self.assertEqual(source(), SHA)
+        with patch('subprocess.check_output', side_effect=[SHA, '', 'keyboards/example.c\0']), \
+                self.assertRaisesRegex(ValueError, 'Unexpected ignored file'):
+            source()
+
     def test_release_build_drives_full_matrix_and_stages_without_network(self):
         build = self.load_builder()['build_release']
         built = []
