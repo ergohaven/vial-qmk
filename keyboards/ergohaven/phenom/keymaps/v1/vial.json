@@ -12,7 +12,7 @@
 ,
 #include "keyboards/ergohaven/src/json/settings_leds.json"
 ,
-#include "keyboards/ergohaven/src/json/settings_ruen.json"
+#include "keyboards/ergohaven/src/json/settings_ruen_phenom.json"
     ],
     "menus": [],
     "layouts": {

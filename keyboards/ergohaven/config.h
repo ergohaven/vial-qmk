@@ -38,7 +38,18 @@
 #define KB_SETTINGS
 #define KB_SETTINGS_RUEN_SIZE 4
 #define KB_SETTINGS_RUEN_OFFSET 0
-#define KB_SETTINGS_RUEN_PROTOS 3
+// Vial addresses custom keycodes by descriptor index; append after the legacy slots.
+#if defined(KEYBOARD_ergohaven_phenom_rev1) || defined(KEYBOARD_ergohaven_phenom_mini_rev1) || defined(KEYBOARD_ergohaven_phenom_micro_rev1)
+#    define EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS 76
+#    define EH_RUEN_MIGRATE_TRIAL_GEOMETRY
+#elif defined(KEYBOARD_ergohaven_sm62) || defined(KEYBOARD_ergohaven_macropad_rev2) || defined(KEYBOARD_ergohaven_macropad_rev3)
+#    define EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS 67
+#endif
+#ifdef EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS
+#    define KB_SETTINGS_RUEN_PROTOS 4
+#else
+#    define KB_SETTINGS_RUEN_PROTOS 3
+#endif
 
 #define KB_SETTINGS_POINTING_SIZE 8
 #define KB_SETTINGS_POINTING_OFFSET (KB_SETTINGS_RUEN_OFFSET + KB_SETTINGS_RUEN_SIZE)

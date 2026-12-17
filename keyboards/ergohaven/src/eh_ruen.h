@@ -1,6 +1,10 @@
 #pragma once
 #include "ergohaven.h"
 
+#ifdef EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS
+#    define EH_UNIVERSAL_SYMBOLS
+#endif
+
 enum ruen_custom_keycodes {
     LG_START = LAYER_PREV + 2,
 
@@ -64,6 +68,24 @@ enum ruen_custom_keycodes {
     LG_END,
 };
 
+#ifdef EH_UNIVERSAL_SYMBOLS
+// Append after EH_R_NORMAL on Phenom, or after EH_STK_OFF on SM62/Macropad.
+// Never insert into LG_START..LG_END: those numeric IDs are saved in layouts.
+enum {
+    LG_EXT_START = QK_KB + EH_UNIVERSAL_SYMBOLS_LEGACY_SLOTS,
+    LG_EXLM = LG_EXT_START,
+    LG_LPRN,
+    LG_RPRN,
+    LG_MINUS,
+    LG_PLUS,
+    LG_ASTR,
+    LG_EQUAL,
+    LG_BSLS,
+    LG_UNDS,
+    LG_EXT_END,
+};
+#endif
+
 enum { LANG_EN = 0, LANG_RU };
 
 enum { TG_DEFAULT = 0, TG_M0, TG_M1M2 };
@@ -85,5 +107,10 @@ void set_ruen_mac_layout(bool mac_layout);
 bool get_ruen_mac_layout(void);
 
 void kb_settings_ruen_init(void);
+
+#ifdef EH_UNIVERSAL_SYMBOLS
+uint8_t get_ruen_geometry(void);
+bool set_ruen_geometry(uint8_t geometry);
+#endif
 
 void kb_settings_ruen_reset(void);

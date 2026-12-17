@@ -7,6 +7,8 @@
     "settings": [
 #include "keyboards/ergohaven/src/json/settings_layer_labels.json"
     ,
+#include "keyboards/ergohaven/src/json/settings_ruen_phenom.json"
+    ,
 #include "keyboards/ergohaven/sm62/settings_display.json"
     ],
     "layouts": {
