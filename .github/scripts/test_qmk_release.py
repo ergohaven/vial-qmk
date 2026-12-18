@@ -112,8 +112,8 @@ class ReleaseScope(unittest.TestCase):
 class ReleaseIdentity(unittest.TestCase):
     def test_all_independent_version_owners_are_aligned(self):
         root = ROOT / 'keyboards/ergohaven'
-        self.assertRegex((root / 'config.h').read_text(), r'#define EH_FIRMWARE_VERSION 0x00010000\b')
-        self.assertIn('#define EH_VERSION_STR "1.0"', (root / 'ergohaven.h').read_text())
+        self.assertRegex((root / 'config.h').read_text(), r'#define EH_FIRMWARE_VERSION 0x00010100\b')
+        self.assertIn('#define EH_VERSION_STR "1.1"', (root / 'ergohaven.h').read_text())
         definitions = sorted(root.glob('**/vial.json'))
         self.assertEqual(len(definitions), 7)
         # Keep strings (including comment-like text) intact while stripping comments.
@@ -124,15 +124,15 @@ class ReleaseIdentity(unittest.TestCase):
                 preamble = token.sub(lambda m: m[0] if m[0].startswith('"') else '', preamble)
                 firmware = re.findall(r'"firmware"\s*:\s*\{([^{}]*)\}', preamble)
                 self.assertEqual(len(firmware), 1)
-                self.assertEqual(re.findall(r'"version"\s*:\s*"([^"]+)"', firmware[0]), ['1.0'])
-                self.assertEqual(re.findall(r'"firmwareVersion"\s*:\s*"([^"]+)"', preamble), ['1.0'])
+                self.assertEqual(re.findall(r'"version"\s*:\s*"([^"]+)"', firmware[0]), ['1.1'])
+                self.assertEqual(re.findall(r'"firmwareVersion"\s*:\s*"([^"]+)"', preamble), ['1.1'])
         usb = []
         for path in sorted(root.glob('**/keyboard.json')):
             versions = re.findall(r'"device_version"\s*:\s*"([^"]+)"', path.read_text())
             if versions:
                 usb.append(path)
                 with self.subTest(owner=path.relative_to(ROOT)):
-                    self.assertEqual(versions, ['1.0'])
+                    self.assertEqual(versions, ['1.1'])
         self.assertEqual(len(usb), 6)
 
     def test_two_component_usb_versions_use_the_real_config_generator(self):
