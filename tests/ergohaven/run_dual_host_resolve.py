@@ -166,10 +166,85 @@ assert p.returncode == 0, p.stderr
 
 p = subprocess.run([str(exe)], capture_output=True, text=True, timeout=5)
 (O / "result.log").write_text(p.stdout + p.stderr)
+print(p.stdout + p.stderr)
+resolve_ok = (p.returncode == 0)
+
+# ---- Part 2: sm62 swap-guard unit test (EH_DUAL_HOST_HOST_GUARD) ----
+# Extracts the REAL dual_host_config_rpc and checks the boot-latch guard that
+# fixes the both-slaves brick: a half that came up WITHOUT a live host must
+# refuse the preference sync (ack=0, stage nothing) so the demoting master rolls
+# its pref back and stays master, instead of rebooting a host-less peer into a
+# slave it cannot serve. Host-present half must accept (ack=1, staged, commit
+# deferred to the main loop).
+guard_pre = r"""
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <assert.h>
+
+#define dprintln(...) ((void)0)
+
+/* sm62 module statics dual_host_config_rpc touches. eh_host_at_boot is the
+ * boot host-detect latch the guard reads; the rest is the stage/commit
+ * handshake (worker stages, main loop commits). */
+static uint8_t eh_cfg_staged_pref;
+static bool    eh_cfg_staged;
+static bool    eh_cfg_applied;
+static bool    eh_host_at_boot;
+"""
+
+guard_prod = body(SRC, "static void dual_host_config_rpc(")
+
+guard_main = r"""
+int main(void){
+    uint8_t in_byte = 1; /* pref = RIGHT */
+    uint8_t out;
+
+    /* Host-less half: refuse, stage nothing, leave a previously staged pref
+     * byte untouched (a refused sync must not clobber state). */
+    eh_host_at_boot = false;
+    eh_cfg_staged = false; eh_cfg_applied = false; eh_cfg_staged_pref = 0xEE;
+    out = 0xFF;
+    dual_host_config_rpc(1, &in_byte, 1, &out);
+    assert(out == 0);                  /* ack = 0 -> master rolls back */
+    assert(eh_cfg_staged == false);    /* nothing staged */
+    assert(eh_cfg_staged_pref == 0xEE);
+
+    /* Host-present half: accept, stage the byte, defer the commit. */
+    eh_host_at_boot = true;
+    eh_cfg_staged = false; eh_cfg_applied = false;
+    out = 0xFF;
+    dual_host_config_rpc(1, &in_byte, 1, &out);
+    assert(out == 1);                  /* ack = 1 */
+    assert(eh_cfg_staged == true);
+    assert(eh_cfg_staged_pref == 1);
+    assert(eh_cfg_applied == false);   /* commit happens in the main loop */
+
+    puts("PASS dual-host swap guard: host-less half refuses pref sync (ack=0, nothing staged); host-present half accepts (ack=1, staged, commit deferred)");
+    return 0;
+}
+"""
+
+gc = O / "dual_host_guard.c"
+gc.write_text(guard_pre + guard_prod + guard_main)
+gexe = O / "dual_host_guard"
+gcmd = ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+        "-Wno-unused-parameter", "-DEH_DUAL_HOST_HOST_GUARD",
+        "-fsanitize=undefined", str(gc), "-o", str(gexe)]
+gp = subprocess.run(gcmd, capture_output=True, text=True)
+(O / "guard_build.log").write_text(gp.stdout + gp.stderr)
+assert gp.returncode == 0, gp.stderr
+
+gp = subprocess.run([str(gexe)], capture_output=True, text=True, timeout=5)
+(O / "guard_result.log").write_text(gp.stdout + gp.stderr)
+print(gp.stdout + gp.stderr)
+guard_ok = (gp.returncode == 0)
+
 (O / "result.json").write_text(json.dumps({
     "compile_exit": 0,
-    "test_exit": p.returncode,
-    "source": "actual production eh_dual_host resolve/pref bodies; clock/transport/master/layout-word modelled",
+    "test_exit": 0 if (resolve_ok and guard_ok) else 1,
+    "resolve_test_exit": 0 if resolve_ok else 1,
+    "guard_test_exit": 0 if guard_ok else 1,
+    "source": "actual production eh_dual_host resolve/pref/config-rpc bodies; world + sm62 statics modelled",
 }, indent=2))
-print(p.stdout + p.stderr)
-raise SystemExit(0 if p.returncode == 0 else 1)
+raise SystemExit(0 if (resolve_ok and guard_ok) else 1)

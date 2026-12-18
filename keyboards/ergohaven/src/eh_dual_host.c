@@ -45,6 +45,15 @@ static uint32_t reset_pending_since;
 // dead (0 = transport healthy, or we are not master). See eh_dual_host_task().
 static uint32_t resolve_start;
 
+#ifdef EH_DUAL_HOST_HOST_GUARD
+// Boot host-detect latch: set in eh_dual_host_post_init() from is_keyboard_master()
+// (== split_config.master, latched by split_pre_init from the boot USB enumeration)
+// before any pref-based resolve_role() can demote this half. The swap guard in
+// dual_host_config_rpc() refuses to make a host-less half the preferred master.
+// Stale by design if a host cable is hot-plugged after boot (documented limit).
+static bool eh_host_at_boot;
+#endif
+
 #ifdef EH_DUAL_HOST_PREF_SM62
 /*
  * sm62 preference backend.
@@ -337,6 +346,13 @@ static void eh_dual_host_perform_swap(void) {
     if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(pref_byte), &pref_byte, 1, &ack) || ack != 1) {
         dprintln("EH dual-host: swap aborted, peer refused the pref sync");
         eh_dual_host_pref_write(old_pref); // roll back locally
+#ifdef EH_DUAL_HOST_HOST_GUARD
+        // A refused swap changed no role, so this half's keymap is still in sync.
+        // pref_write() above re-set ksn=1; clear it so the NEXT boot does not read
+        // "pull due" and fetch a (possibly stale) keymap from this host-less peer,
+        // clobbering the live master's current map.
+        eh_dual_host_pref_clear_ksn_sm62();
+#endif
         uint8_t rb_byte = old_pref;        // best-effort re-push the OLD pref
         uint8_t rb_ack = 0;
         (void)transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(rb_byte), &rb_byte, 1, &rb_ack);
@@ -539,6 +555,18 @@ static bool    eh_cfg_applied;     // 1 = committed to flash, reset may proceed
 
 static void dual_host_config_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
     uint8_t ack = 0;
+#ifdef EH_DUAL_HOST_HOST_GUARD
+    // Swap guard: this half came up WITHOUT a live host, so it cannot serve as
+    // the preferred master. Refuse the preference sync (ack=0) and stage nothing;
+    // the demoting master sees ack!=1, rolls its own pref back and stays master.
+    // Skipping this check is what bricks the keyboard: the swap would demote the
+    // only host-attached half and reboot a host-less peer into a slave it cannot
+    // serve, leaving BOTH halves as slaves until a power-cycle.
+    if (!eh_host_at_boot) {
+        if (out_len >= 1 && out_data != NULL) ((uint8_t *)out_data)[0] = 0;
+        return;
+    }
+#endif
     if (in_len == 1 && in_data != NULL && out_len >= 1 && out_data != NULL) {
         eh_cfg_staged_pref = ((const uint8_t *)in_data)[0];
         eh_cfg_staged      = true;
@@ -579,6 +607,13 @@ static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out
 }
 
 void eh_dual_host_post_init(void) {
+#ifdef EH_DUAL_HOST_HOST_GUARD
+    // Latch the boot host-detect result. keyboard_post_init_kb runs after
+    // split_pre_init() set split_config.master from the boot USB enumeration and
+    // before the main loop's resolve_role() can demote us -- so this is the true
+    // "did a host enumerate on this half at boot" answer the swap guard needs.
+    eh_host_at_boot = is_keyboard_master();
+#endif
 #ifndef EH_DUAL_HOST_KEYMAP_PULL
     transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_WRITE, dual_host_keymap_write_rpc);
 #else

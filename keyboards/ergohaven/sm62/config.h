@@ -58,6 +58,13 @@
 #define EH_DUAL_HOST_PREF_SM62
 #define EH_DUAL_HOST_KEYMAP_PULL
 #define EH_DUAL_HOST_CONFIG_RPC RPC_DUAL_HOST_CONFIG
+// Swap guard (SM62_SWAP_FIX_DESIGN.md): refuse a master swap toward a half with
+// no live host. Host presence is latched at boot (before pref-based role
+// resolution can demote this half); the preference-sync RPC is refused when this
+// half came up host-less, so the demoting master rolls its pref back and stays
+// master instead of leaving BOTH halves as slaves (the brick). sm62-only:
+// phenom/phenom_mini do not define this and stay byte-identical.
+#define EH_DUAL_HOST_HOST_GUARD
 
 // Single-PC dual-host boot race (RC0): the host-less half blocks in
 // split_pre_init for SPLIT_USB_TIMEOUT (split_util.c:68-76) before it can
