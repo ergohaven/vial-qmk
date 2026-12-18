@@ -6,6 +6,9 @@
 #include "serial.h"
 #include "serial_protocol.h"
 #include "synchronization_util.h"
+#ifdef PHENOM_SPLIT_TARGET_UNLOCKED_UART
+#    include <string.h>
+#endif
 
 static inline bool initiate_transaction(uint8_t transaction_id);
 static inline bool react_to_transaction(void);
@@ -71,9 +74,26 @@ static inline bool react_to_transaction(void) {
         return false;
     }
 
+#ifdef PHENOM_SPLIT_TARGET_UNLOCKED_UART
+    /* Only the serial target thread uses this scratch. Its capacity covers
+     * either direction; a complete request is published before reuse. */
+    static uint8_t wire[sizeof(split_shared_memory_t)];
+    split_transaction_desc_t snapshot;
+    {
+        split_shared_memory_lock_autounlock();
+        snapshot = split_transaction_table[transaction_id];
+    }
+    const split_transaction_desc_t *transaction = &snapshot;
+    const size_t request_len = transaction->initiator2target_buffer_size;
+    const size_t response_len = transaction->target2initiator_buffer_size;
+    if ((request_len && transaction->initiator2target_offset + request_len > sizeof(wire)) ||
+        (response_len && transaction->target2initiator_offset + response_len > sizeof(wire))) {
+        return false;
+    }
+#else
     split_shared_memory_lock_autounlock();
-
     split_transaction_desc_t* transaction = &split_transaction_table[transaction_id];
+#endif
 
     /* Send back the handshake which is XORed as a simple checksum,
      to signal that the slave is ready to receive possible transaction buffers  */
@@ -82,6 +102,24 @@ static inline bool react_to_transaction(void) {
         return false;
     }
 
+#ifdef PHENOM_SPLIT_TARGET_UNLOCKED_UART
+    if (request_len && !serial_transport_receive(wire, request_len)) {
+        return false;
+    }
+    {
+        split_shared_memory_lock_autounlock();
+        if (request_len) memcpy(split_trans_initiator2target_buffer(transaction), wire, request_len);
+        /* QMK callbacks still own the mutex and see the original shared
+         * buffers and callback argument contract. */
+        if (transaction->slave_callback) {
+            transaction->slave_callback(request_len, split_trans_initiator2target_buffer(transaction), request_len, split_trans_target2initiator_buffer(transaction));
+        }
+        if (response_len) memcpy(wire, split_trans_target2initiator_buffer(transaction), response_len);
+    }
+    if (response_len && !serial_transport_send(wire, response_len)) {
+        return false;
+    }
+#else
     /* Receive transaction buffer from the master. If this transaction requires it.*/
     if (transaction->initiator2target_buffer_size) {
         if (unlikely(!serial_transport_receive(split_trans_initiator2target_buffer(transaction), transaction->initiator2target_buffer_size))) {
@@ -101,6 +139,7 @@ static inline bool react_to_transaction(void) {
         }
     }
 
+#endif
     return true;
 }
 

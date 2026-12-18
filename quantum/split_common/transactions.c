@@ -797,7 +797,7 @@ static void pointing_handlers_slave(matrix_row_t master_matrix[], matrix_row_t s
 
 static bool watchdog_handlers_master(matrix_row_t master_matrix[], matrix_row_t slave_matrix[]) {
     bool okay = true;
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(KEYBOARD_ergohaven_phenom_micro_rev1)
     /* A peer can restart without the master's disconnect threshold firing.
      * Reconfirm the boot handshake so that the fresh peer does not reset
      * forever while this master retains its previous successful handshake. */

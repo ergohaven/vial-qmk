@@ -2,11 +2,16 @@
 // Copyright 2022 Nick Brassel (@tzarc)
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "qp_lvgl.h"
-#include "timer.h"
-#include "deferred_exec.h"
 #include "lvgl.h"
+#include "qp_lvgl_buffer.h"
 
+#ifdef PHENOM_LCD_QP_REFRESH
+void phenom_sm62_qp_send(const lv_area_t *area, const lv_color_t *colors);
+void qp_lvgl_flush_input_service(void);
+#else
+#    include "qp_lvgl.h"
+#    include "timer.h"
+#    include "deferred_exec.h"
 typedef struct lvgl_state_t {
     uint8_t        fnc_id; // Ideally this should be the pointer of the function to run
     uint16_t       delay_ms;
@@ -19,13 +24,6 @@ static lvgl_state_t        lvgl_states[2]    = {0}; // For lv_tick_inc and lv_ta
 painter_device_t selected_display = NULL;
 void *           color_buffer     = NULL;
 
-#ifndef QP_LVGL_BUFFER_DIVISOR
-#    define QP_LVGL_BUFFER_DIVISOR 10
-#endif
-
-#if QP_LVGL_BUFFER_DIVISOR < 1
-#    error "QP_LVGL_BUFFER_DIVISOR must be at least 1"
-#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Quantum Painter LVGL Integration Internal: qp_lvgl_flush
@@ -36,21 +34,30 @@ __attribute__((weak)) void display_frame_completed(void) {}
 /* Optional input service after each synchronous strip transfer. Overrides must
  * not reenter the painter; boards without an override keep their usual loop. */
 __attribute__((weak)) void qp_lvgl_flush_input_service(void) {}
+#endif
 
 void qp_lvgl_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p) {
-    if (selected_display) {
-        uint32_t number_pixels = (area->x2 - area->x1 + 1) * (area->y2 - area->y1 + 1);
-        qp_viewport(selected_display, area->x1, area->y1, area->x2, area->y2);
-        qp_pixdata(selected_display, (void *)color_p, number_pixels);
-        qp_flush(selected_display);
-        qp_lvgl_flush_input_service();
-        if (lv_disp_flush_is_last(disp)) {
-            display_frame_completed();
-        }
-        lv_disp_flush_ready(disp);
+#ifdef PHENOM_LCD_QP_REFRESH
+    /* Board transport stops SPI before returning. The board releases the
+     * scene lease after all bands, not after each scheduled LVGL refresh. */
+    phenom_sm62_qp_send(area, color_p);
+#else
+    if (!selected_display) return;
+    uint32_t number_pixels = (area->x2 - area->x1 + 1) * (area->y2 - area->y1 + 1);
+    qp_viewport(selected_display, area->x1, area->y1, area->x2, area->y2);
+    qp_pixdata(selected_display, (void *)color_p, number_pixels);
+    qp_flush(selected_display);
+#endif
+    qp_lvgl_flush_input_service();
+#ifndef PHENOM_LCD_QP_REFRESH
+    if (lv_disp_flush_is_last(disp)) {
+        display_frame_completed();
     }
+#endif
+    lv_disp_flush_ready(disp);
 }
 
+#ifndef PHENOM_LCD_QP_REFRESH
 static uint32_t tick_task_callback(uint32_t trigger_time, void *cb_arg) {
     lvgl_state_t *  state     = (lvgl_state_t *)cb_arg;
     static uint32_t last_tick = 0;
@@ -116,7 +123,7 @@ bool qp_lvgl_attach(painter_device_t device) {
     static lv_disp_draw_buf_t draw_buf;
     // A small strip is the conservative default. Displays with enough RAM can
     // request a complete frame to avoid exposing strip-by-strip redraws.
-    const size_t count_required   = driver->panel_width * driver->panel_height / QP_LVGL_BUFFER_DIVISOR;
+    const size_t count_required   = QP_LVGL_BUFFER_PIXELS(driver->panel_width, driver->panel_height);
     void *       new_color_buffer = realloc(color_buffer, sizeof(lv_color_t) * count_required);
     if (!new_color_buffer) {
         qp_dprintf("qp_lvgl_attach: fail (could not set up memory buffer)\n");
@@ -166,3 +173,4 @@ void qp_lvgl_internal_tick(void) {
     static uint32_t last_lvgl_exec = 0;
     deferred_exec_advanced_task(lvgl_executors, 2, &last_lvgl_exec);
 }
+#endif

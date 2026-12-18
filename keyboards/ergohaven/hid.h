@@ -23,17 +23,19 @@ typedef struct {
     bool    layout_changed;
     char    media_artist[32];
     bool    media_artist_changed;
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_SM62_ENABLE)
     char    media_title[256]; /* Up to 255 UTF-8 bytes, independent of display width. */
 #else
     char    media_title[32];
 #endif
     bool    media_title_changed;
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_SM62_ENABLE)
     uint32_t media_position_seconds;
     uint32_t media_duration_seconds;
     uint32_t media_progress_time;
     bool media_progress_valid;
+#endif
+#if defined(KEYBOARD_ergohaven_sm62)
     uint64_t sm62_pressed_mask;
     uint32_t sm62_key_event_sequence;
     uint8_t  sm62_last_row;
@@ -46,6 +48,9 @@ hid_data_t* get_hid_data(void);
 void keyboard_post_init_hid(void);
 
 bool is_hid_active(void);
+#ifdef PHENOM_LCD_SM62_MODES
+bool is_hid_media_active(void);
+#endif
 bool is_hid_volume_active(void);
 bool is_hid_time_active(void);
 /* True only for an EN/RU layout report received within the host sync window. */

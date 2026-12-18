@@ -95,6 +95,14 @@ void matrix_print(void) {
 bool matrix_post_scan(void) {
     bool changed = false;
     if (is_keyboard_master()) {
+#ifdef PHENOM_LCD_SM62_INPUT_SERVICE
+        extern bool phenom_lcd_local_scan_active(void);
+        if (phenom_lcd_local_scan_active()) {
+            // Do not touch the cached peer rows or connection state here.
+            matrix_scan_kb();
+            return false;
+        }
+#endif
         static bool  last_connected              = false;
         matrix_row_t slave_matrix[ROWS_PER_HAND] = {0};
         if (transport_master_if_connected(matrix + thisHand, slave_matrix)) {

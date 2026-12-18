@@ -310,7 +310,12 @@ void matrix_slave_scan_user(void) {
         layer_state_set_rgb(cur);
     }
 #endif
-    // Runs on the slave every matrix scan: honour a deferred reset commit.
+    // Preserve RGB updates and published rows during a display scan, but
+    // leave the pending reset for the next ordinary peripheral scan.
+#ifdef PHENOM_LCD_SM62_INPUT_SERVICE
+    extern bool phenom_lcd_local_scan_active(void);
+    if (phenom_lcd_local_scan_active()) return;
+#endif
     if (reset_pending && timer_elapsed32(reset_pending_since) > 100) {
         mcu_reset();
     }

@@ -95,6 +95,12 @@ static void keyboard_post_init_hid(void) {}
 static uint32_t last_input_activity_elapsed(void) { return 0; }
 static uint32_t get_led_rgb_timeout_ms(void) { return 0; }
 static void housekeeping_task_ruen(void) {}
+/* Independent display and lock seams; mailbox behavior is exercised below. */
+static void phenom_lcd_runtime_init(void) {}
+static void phenom_lcd_runtime_task(void) {}
+static bool phenom_update_lcd_owner(void) {return false;}
+static void split_shared_memory_lock(void) {}
+static void split_shared_memory_unlock(void) {}
 '''
 
 SCENARIOS = r'''
@@ -120,6 +126,17 @@ static void erase_peer(void) {
     peer_raw = 0; peer_config.raw = 0; memset(&peer_led, 0, sizeof(peer_led));
     memset(&peer_devices, 0, sizeof(peer_devices)); peer_pointing.raw = 0;
 }
+#ifdef MICRO_DEFERRED
+static void apply_peer(void) {
+    phenom_via_config_t master_config = phenom_via_config;
+    phenom_via_config = peer_config;
+    in_receiver = true;
+    for (unsigned i=0; i<LEGACY_COUNT; ++i) phenom_legacy_sync_task();
+    in_receiver = false;
+    peer_config = phenom_via_config;
+    phenom_via_config = master_config;
+}
+#endif
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     int channel = atoi(argv[1]);
@@ -129,8 +146,16 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[2], "initialization_order")) {
         CHECK(!injected || phenom_via_config.raw == 2, "local init must not overwrite an accepted receive");
         uint32_t incoming = 2;
+#ifdef MICRO_DEFERRED
+        uint8_t ack = 0xff;
+        callbacks[RPC_PHENOM_CONFIG](sizeof(incoming), &incoming, 1, &ack);
+        CHECK(!ack && !peer_raw, "receiver queues but does not apply or ACK");
+        apply_peer();
+        CHECK(peer_raw == incoming && peer_config.raw == incoming, "ordinary receiver turn applies initial request");
+#else
         callbacks[RPC_PHENOM_CONFIG](sizeof(incoming), &incoming, 0, NULL);
         CHECK(phenom_via_config.raw == 2 && local_raw == 2, "receiver is ready after initialization");
+#endif
         return 0;
     }
     if (!strcmp(argv[2], "slave")) {
@@ -140,6 +165,39 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[2], "throttle")) {
         now = 99; HOUSEKEEPING(); CHECK(attempts[channel] == 0, "100ms throttle");
     }
+#ifdef MICRO_DEFERRED
+    if (!strcmp(argv[2], "peer_booting")) {
+        callback_t cb = callbacks[channel]; callbacks[channel] = NULL;
+        tick(); apply_peer(); CHECK(!matches(channel), "unregistered receiver does not apply");
+        callbacks[channel] = cb;
+    }
+    tick(); CHECK(!matches(channel), "queue is not apply");
+    apply_peer(); CHECK(matches(channel), "apply occurs on peer turn");
+    tick();
+    if (!strcmp(argv[2], "edit")) {
+        set_value(channel, 2); tick(); apply_peer(); tick(); CHECK(matches(channel), "propagate changed state");
+    } else if (!strncmp(argv[2], "reconnect", 9)) {
+        unsigned before = attempts[channel];
+        connected = false; tick(); CHECK(attempts[channel] == before, "no disconnected send");
+        erase_peer(); memset(legacy_request, 0, sizeof(legacy_request)); connected = true;
+        if (!strcmp(argv[2], "reconnect_booting")) {
+            callback_t cb = callbacks[channel]; callbacks[channel] = NULL;
+            tick(); apply_peer(); CHECK(!matches(channel), "peer startup still pending"); callbacks[channel] = cb;
+        }
+        tick(); apply_peer(); tick(); CHECK(matches(channel), "reconcile after peer reboot");
+    } else if (!strcmp(argv[2], "retry") || !strcmp(argv[2], "revert_after_failure")) {
+        set_value(channel, 2); fail_before = !strcmp(argv[2], "retry");
+        fail_after = !fail_before; tick(); apply_peer();
+        CHECK(matches(channel) == fail_after, "only a delivered request can apply");
+        if (fail_after) set_value(channel, 1);
+        fail_before = fail_after = false;
+        tick(); apply_peer(); tick(); CHECK(matches(channel), "retry/revert reaches matching state");
+    }
+    unsigned count = attempts[channel];
+    for (int i = 0; i < 10; ++i) tick();
+    CHECK(attempts[channel] == count, "suppress after deferred ACK");
+    return 0;
+#else
     if (!strcmp(argv[2], "peer_booting")) {
         callback_t callback = callbacks[channel]; callbacks[channel] = NULL;
         tick(); CHECK(attempts[channel] == 1 && !matches(channel), "transport success without ready receiver");
@@ -177,6 +235,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 10; ++i) tick();
     CHECK(attempts[channel] == count, "suppress successfully synchronized state");
     return 0;
+#endif
 }
 '''
 
@@ -230,7 +289,11 @@ static void invoke_receiver(callback_t callback, uint8_t length, const void *dat
     else:
         parts += [function(source, "via_set_layout_options_kb")]
         receivers = ["phenom_sync_config_rpc", "phenom_sync_split_pointing_settings_rpc", "phenom_sync_led_colors_rpc"]
-        parts += [function(source, name) for name in receivers]
+        if '/* Legacy split settings mailbox' in source:
+            start = source.index('/* Legacy split settings mailbox')
+            parts += ['#define MICRO_DEFERRED', source[start:source.index('void keyboard_post_init_user(void)', start)]]
+        else:
+            parts += [function(source, name) for name in receivers]
         parts += [function(source, "keyboard_post_init_user"), function(source, "housekeeping_task_user"),
                   "#define BOOT keyboard_post_init_user\n#define HOUSEKEEPING housekeeping_task_user"]
     parts.append(SCENARIOS)

@@ -15,12 +15,28 @@
 #define BOOTMAGIC_LITE_ROW_RIGHT    6
 #define BOOTMAGIC_LITE_COLUMN_RIGHT 0
 
-#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_DUAL_HOST_KEYMAP_WRITE, RPC_DUAL_HOST_RESET, RPC_RUEN_GEOMETRY
+#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_DUAL_HOST_KEYMAP_WRITE, RPC_DUAL_HOST_RESET, RPC_RUEN_GEOMETRY, RPC_PHENOM_MODULE_SETTINGS, RPC_PHENOM_LCD_VIEW, RPC_PHENOM_LCD_DIAGNOSTICS
 
 // Phenom split pointing settings occupy 40 bytes; dual-host keymap chunks use
 // up to RPC_M2S_BUFFER_SIZE bytes per transaction. The transaction table stores
 // sizes in uint8_t, so this must stay <= 255.
 #define RPC_M2S_BUFFER_SIZE 255
+
+#define PHENOM_LCD_ENABLE
+// The Full rev1 LCD adapter grounds connector ADC0 (GP26).
+#define PHENOM_LCD_ADC0_MARKER
+// Keep read-only V2 diagnostics available; ownership never runs an ID scan.
+#define PHENOM_LCD_ID_SCAN_ENABLE
+#define SPLIT_LAYER_STATE_ENABLE
+#define SPLIT_ACTIVITY_ENABLE
+// GP8 is LCD DC, NOT SPI MISO. Probe turnaround uses GPIO11 only.
+#define SPI_DRIVER SPID1
+#define SPI_SCK_PIN GP10
+#define SPI_MOSI_PIN GP11
+#define SPI_MISO_PIN NO_PIN
+
+// Read-only diagnostic reply is exactly one 32-byte report.
+#define RPC_S2M_BUFFER_SIZE 36 // v2 RPC: unchanged 32-byte wire page + internal prepared age
 
 /* Serial settings */
 #define SERIAL_USART_FULL_DUPLEX

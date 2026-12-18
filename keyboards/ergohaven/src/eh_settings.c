@@ -5,6 +5,10 @@
 #include "eh_settings.h"
 #include "eh_ruen.h"
 #include "eh_pointing.h"
+#ifdef PHENOM_LCD_ENABLE
+#    include "phenom_module.h"
+#    include "phenom_lcd_runtime.h"
+#endif
 #ifdef EH_ENCODER_SETTINGS
 #    include "eh_encoder.h"
 #endif
@@ -911,9 +915,11 @@ static int modules_select_get(const qmk_settings_proto_t *proto, void *setting, 
             v = get_split_pointing_auto_mouse_layer();
             break;
         case 372:
-        case 373:
-            v = get_split_pointing_side_settings_module(proto->qsid == 372 ? SPLIT_POINTING_SIDE_LEFT : SPLIT_POINTING_SIDE_RIGHT);
+        case 373: {
+            split_pointing_side_t side = proto->qsid == 372 ? SPLIT_POINTING_SIDE_LEFT : SPLIT_POINTING_SIDE_RIGHT;
+            v = get_split_pointing_side_settings_module(side);
             break;
+        }
         case 324:
             v = get_split_pointing_auto_mouse_timeout_idx();
             break;
@@ -996,9 +1002,15 @@ static int modules_select_set(const qmk_settings_proto_t *proto, const void *set
             set_split_pointing_auto_mouse_layer(v);
             break;
         case 372:
-        case 373:
-            set_split_pointing_side_settings_module(proto->qsid == 372 ? SPLIT_POINTING_SIDE_LEFT : SPLIT_POINTING_SIDE_RIGHT, v);
+        case 373: {
+            split_pointing_side_t side = proto->qsid == 372 ? SPLIT_POINTING_SIDE_LEFT : SPLIT_POINTING_SIDE_RIGHT;
+            if (v > 2) return -1;
+            set_split_pointing_side_settings_module(side, v);
+#ifdef PHENOM_LCD_ENABLE
+            if (get_split_pointing_side_settings_module(side) != v) return -1;
+#endif
             break;
+        }
         case 324:
             set_split_pointing_auto_mouse_timeout_idx(v);
             break;
@@ -1697,6 +1709,38 @@ static int encoders_set(const qmk_settings_proto_t *proto, const void *setting, 
 }
 #endif
 
+#ifdef PHENOM_LCD_ENABLE
+static int phenom_module_option_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
+    if (maxsz < 1 || proto->qsid < 442 || proto->qsid > 447) return -1;
+    return phenom_module_get(proto->qsid - 440, setting) ? 0 : -1;
+}
+static int phenom_module_option_set(const qmk_settings_proto_t *proto, const void *setting, size_t maxsz) {
+    if (maxsz < 1 || !setting || proto->qsid < 442 || proto->qsid > 447) return -1;
+    uint8_t value = *(const uint8_t *)setting;
+    if (proto->qsid <= 443 && value <= 100) {
+        // A final SET supersedes the preview even if flash verification fails.
+        (void)phenom_lcd_brightness_preview(proto->qsid - 442, PHENOM_BRIGHTNESS_PREVIEW_CANCEL);
+    }
+    return phenom_module_set(proto->qsid - 440, value) ? 0 : -1;
+}
+// The query advertises these transport-only QSIDs, not user settings in Vial JSON.
+static int phenom_preview_option_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
+    (void)proto; (void)setting; (void)maxsz;
+    return -1;
+}
+static int phenom_preview_option_set(const qmk_settings_proto_t *proto, const void *setting, size_t maxsz) {
+    if (!setting || !maxsz || proto->qsid < 470 || proto->qsid > 471) return -1;
+    const uint8_t *bytes = setting;
+    for (size_t i = 1; i < maxsz; ++i) if (bytes[i]) return -1;
+    return phenom_lcd_brightness_preview(proto->qsid - 470, bytes[0]) ? 0 : -1;
+}
+static int phenom_display_option_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
+    return phenom_display_get(proto->qsid, setting, maxsz) ? 0 : -1;
+}
+static int phenom_display_option_set(const qmk_settings_proto_t *proto, const void *setting, size_t maxsz) {
+    return phenom_display_set(proto->qsid, setting, maxsz) ? 0 : -1;
+}
+#endif
 qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     // clang-format off
     DECLARE_SETTING(100, ruen_toggle_get, ruen_toggle_set),
@@ -1938,6 +1982,37 @@ qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     DECLARE_SETTING(374, modules_select_get, modules_select_set),
     DECLARE_SETTING(375, modules_bool_get, modules_bool_set),
 #    endif
+#endif
+    /* Query pagination advances by maximum QSID; keep new IDs after legacy entries. */
+#ifdef PHENOM_LCD_ENABLE
+    DECLARE_SETTING(442, phenom_module_option_get, phenom_module_option_set),
+    DECLARE_SETTING(443, phenom_module_option_get, phenom_module_option_set),
+    DECLARE_SETTING(444, phenom_module_option_get, phenom_module_option_set),
+    DECLARE_SETTING(445, phenom_module_option_get, phenom_module_option_set),
+    DECLARE_SETTING(446, phenom_module_option_get, phenom_module_option_set),
+    DECLARE_SETTING(447, phenom_module_option_get, phenom_module_option_set),
+    DECLARE_SETTING(450, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(451, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(452, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(453, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(454, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(455, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(456, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(457, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(458, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(459, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(460, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(461, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(462, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(463, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(464, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(465, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(466, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(467, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(468, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(469, phenom_display_option_get, phenom_display_option_set),
+    DECLARE_SETTING(470, phenom_preview_option_get, phenom_preview_option_set),
+    DECLARE_SETTING(471, phenom_preview_option_get, phenom_preview_option_set),
 #endif
     // clang-format on
 };

@@ -12,6 +12,10 @@
 #include "src/eh_split_sync.h"
 #include "via.h"
 #include "pointing_device_internal.h"
+#include "src/phenom_lcd.h"
+#include "src/phenom_module.h"
+#include "src/phenom_lcd_runtime.h"
+extern void encoder_quadrature_post_init(void);
 
 static_assert(sizeof(kb_settings_split_pointing_t) <= RPC_M2S_BUFFER_SIZE, "Split pointing settings exceed the RPC buffer");
 
@@ -36,6 +40,7 @@ typedef enum {
     PHENOM_MODULE_NONE,
     PHENOM_MODULE_TRACKBALL,
     PHENOM_MODULE_TOUCHPAD,
+    PHENOM_MODULE_DISPLAY,
 } phenom_module_t;
 
 typedef union {
@@ -254,7 +259,61 @@ static void phenom_commit_module_probe(bool touchpad_available, bool trackball_a
     phenom_applied_devices_valid  = false;
 }
 
+static bool phenom_shared_pins_parked;
+
+bool encoder_quadrature_pins_available(uint8_t index) {
+    (void)index;
+    // QMK initializes the encoder before pointing and post-init. Sample
+    // ADC0 first; unknown and LCD-present both exclude the shared pins.
+#ifdef PHENOM_LCD_ADC0_MARKER
+    if (phenom_lcd_marker_present()) return false;
+#endif
+    return !phenom_shared_pins_parked && !phenom_lcd_owned() &&
+           phenom_module_local_request(is_keyboard_left()) != PHENOM_MODULE_REQUEST_UNAVAILABLE;
+}
+
+// Mainloop only, on both halves. True means ordinary GPIO cannot be used.
+static bool phenom_update_lcd_owner(void) {
+    // Historical journal selectors are not hardware requests. Keep the
+    // ordinary bus parked on unreadable storage, but trust a confirmed LCD.
+    bool park = phenom_module_local_request(is_keyboard_left()) == PHENOM_MODULE_REQUEST_UNAVAILABLE;
+    bool display = false;
+#ifdef PHENOM_LCD_ADC0_MARKER
+    const bool marker = phenom_lcd_marker_present();
+    const bool ready = phenom_lcd_marker_ready();
+    display = ready && marker;
+    park |= !ready;
+#endif
+    if (display || park) {
+        if (!display && phenom_lcd_owned()) phenom_lcd_select(false, timer_read32());
+        if (!phenom_shared_pins_parked) {
+            phenom_commit_module_probe(false, false, PHENOM_MODULE_NONE);
+            phenom_lcd_ordinary_release();
+            phenom_probe_streak = 0;
+            phenom_last_probed_module = PHENOM_MODULE_NONE;
+            phenom_shared_pins_parked = true;
+        }
+        if (display && !phenom_lcd_owned()) {
+            phenom_lcd_select(true, timer_read32());
+            phenom_commit_module_probe(false, false, PHENOM_MODULE_DISPLAY);
+        } else if (!display) {
+            phenom_commit_module_probe(false, false, PHENOM_MODULE_NONE);
+        }
+        return true;
+    }
+    if (phenom_shared_pins_parked) {
+        if (phenom_lcd_owned()) phenom_lcd_select(false, timer_read32());
+        phenom_commit_module_probe(false, false, PHENOM_MODULE_NONE);
+        // Re-seed the encoder only after releasing LCD RESET/BL. Ordinary
+        // selection changes never reinitialize it or disturb sensor probing.
+        phenom_shared_pins_parked = false;
+        encoder_quadrature_post_init();
+    }
+    return false;
+}
+
 static bool phenom_detect_modules(bool force) {
+    if (phenom_update_lcd_owner()) return false;
     if (!force && timer_elapsed32(phenom_last_probe_time) < PHENOM_MODULE_PROBE_INTERVAL_MS) {
         return false;
     }
@@ -430,6 +489,7 @@ static void phenom_sync_led_colors_rpc(uint8_t in_len, const void *in_data, uint
 }
 
 void keyboard_post_init_user(void) {
+    phenom_lcd_runtime_init();
 #ifdef CONSOLE_ENABLE
     debug_enable = true;
     dprintf("keyboard_post_init_user: phenom both halves debug\n");
@@ -457,6 +517,10 @@ void keyboard_post_init_user(void) {
 }
 
 void housekeeping_task_user(void) {
+    // LCD ownership cannot depend on the master pointing task or a slave
+    // report poll. Every half samples its own ADC0 marker from housekeeping.
+    phenom_update_lcd_owner();
+    phenom_lcd_runtime_task();
     static uint32_t last_sync = 0;
 
     if (!is_keyboard_master()) {
