@@ -48,7 +48,7 @@ def literal(path, name):
                 return node.value.value
     raise AssertionError(name)
 
-inputs = ['quantum/via.c', 'quantum/via.h', 'quantum/vial.c', 'quantum/vial.h',
+inputs = ['quantum/via.c', 'quantum/via.h', 'quantum/vial.c', 'quantum/vial.h', 'quantum/vial_optional_actions.h',
           'quantum/dynamic_keymap.c', 'quantum/nvm/eeprom/nvm_dynamic_keymap.c',
           'keyboards/ergohaven/hid.c', 'keyboards/ergohaven/sm62/compact_usb.h',
           'keyboards/ergohaven/sm62/resident_cache.h',
@@ -125,7 +125,8 @@ def generate(O,historical=False):
     '''
     enums = '\n'.join(re.findall(r'enum via_(?:command_id|keyboard_value_id)\s*\{.*?\};', read('quantum/via.h'), re.S))
     enums += '\n' + '\n'.join(re.findall(r'enum\s*\{.*?\};', read('quantum/vial.h'), re.S)[:2])
-    code = pre + enums + app_boundary + stubs
+    optional_actions = '' if snapshot else f'#include {json.dumps(str(S / "quantum/vial_optional_actions.h"))}\n'
+    code = pre + optional_actions + enums + app_boundary + stubs
     # Compile the real exported function separately, with its real declaration.
     declaration = re.search(r'^uint16_t vial_keycode_firewall\(uint16_t in\);', read('quantum/vial.h'), re.M)
     assert declaration, 'public firewall declaration missing'

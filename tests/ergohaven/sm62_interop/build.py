@@ -38,6 +38,8 @@ config+='\n#define MATRIX_ROWS 10\n#define MATRIX_COLS 7\n#define TOTAL_EEPROM_B
 # QMK_SETTINGS storage shape participates in actual EEPROM offsets, while
 # settings protocol hooks below are deliberately unsupported (not invented data).
 config+='#define VIA_PROTOCOL_VERSION 9\n#define VIAL_HID_MAGIC 0xa3fb1cbc0abd6125ull\n'
+read('quantum/vial_optional_actions.h')
+config+='#include "quantum/vial_optional_actions.h"\n'
 config+=typedef(read('quantum/qmk_settings.h'),'qmk_settings_t')+'\n'
 eh=read('quantum/nvm/eeprom/nvm_eeprom_eeconfig_internal.h'); config+=noincludes(eh)+'\n'
 config+='#define VIA_EEPROM_LAYOUT_OPTIONS_SIZE 1\n#define VIA_EEPROM_CUSTOM_CONFIG_SIZE 0\n'

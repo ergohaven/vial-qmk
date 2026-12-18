@@ -136,7 +136,10 @@ class StickyKeys(unittest.TestCase):
                              ["EH_SNP", "EH_SCR", "EH_TXT", "EH_USR1", "EH_USR2", "EH_USR3"])
             self.assertEqual([entry["name"] for entry in codes[64:67]],
                              ["EH_STK_TG", "EH_STK_ON", "EH_STK_OFF"])
-            self.assertEqual(len(codes), 76 if suffix else 67)
+            suffix_start = 76 if suffix else 67
+            self.assertEqual([entry["name"] for entry in codes[suffix_start:]],
+                             ["LG_EXLM", "LG_LPRN", "LG_RPRN", "LG_MINUS", "LG_PLUS",
+                              "LG_ASTR", "LG_EQUAL", "LG_BSLS", "LG_UNDS"])
             if suffix:
                 self.assertEqual([entry["name"] for entry in codes[73:76]],
                                  ["EH_L_NORMAL", "EH_NORMAL", "EH_R_NORMAL"])

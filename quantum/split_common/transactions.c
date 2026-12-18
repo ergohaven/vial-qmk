@@ -1036,7 +1036,9 @@ bool transaction_rpc_exec(int8_t transaction_id, uint8_t initiator2target_buffer
     // Prevent invoking RPC on QMK core sync data
     if (transaction_id <= GET_RPC_RESP_DATA || transaction_id >= NUM_TOTAL_TRANSACTIONS) return false;
     // Prevent sizing issues
+#if RPC_M2S_BUFFER_SIZE < UINT8_MAX
     if (initiator2target_buffer_size > RPC_M2S_BUFFER_SIZE) return false;
+#endif
     if (target2initiator_buffer_size > RPC_S2M_BUFFER_SIZE) return false;
 
     // Prepare the metadata block
