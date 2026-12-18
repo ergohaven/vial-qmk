@@ -37,7 +37,7 @@ static void transport_slave(matrix_row_t *remote,matrix_row_t *local) {
     (void)remote; assert(local==matrix+thisHand); ++slave_publications;
 }
 static void matrix_scan_kb(void);
-static void matrix_slave_scan_kb(void) {++local_passes;}
+static void matrix_slave_scan_kb(void);
 static bool matrix_task(void);
 static void last_matrix_activity_trigger(void) {}
 void keyboard_task(void);
@@ -60,7 +60,24 @@ static unsigned timer_elapsed(unsigned t) {return t;}
 static void unregister_code(int c) {(void)c;}
 static void matrix_scan_user(void) {++local_passes;}
 static void eh_dual_host_task(void) {if (swap_pending) {++swaps;swap_pending=false;}}
-''' + function((ROOT/'keyboards/ergohaven/ergohaven_main.c').read_text(), 'void matrix_scan_kb(void)').replace('void matrix_scan_kb(void)', 'static void matrix_scan_kb(void)', 1)
+static bool reset_pending, is_left=false;
+static uint32_t reset_pending_since, now;
+static unsigned resets, edges;
+#define MATRIX_ROWS 4
+#define MATRIX_COLS 1
+static bool is_keyboard_left(void) {return is_left;}
+static matrix_row_t matrix_get_row(unsigned row) {return matrix[row];}
+static uint32_t timer_read32(void) {return now;}
+static uint32_t timer_elapsed32(uint32_t t) {return now-t;}
+static void mcu_reset(void) {++resets;reset_pending=false;}
+static void phenom_sm62_keyevent(bool left,uint8_t row,uint8_t col,bool down,uint32_t t) {
+    (void)left;(void)row;(void)col;(void)down;(void)t;++edges;
+}
+'''
+board = (ROOT/'keyboards/ergohaven/ergohaven_main.c').read_text()
+dual = (ROOT/'keyboards/ergohaven/src/eh_dual_host.c').read_text()
+kb += '\n'.join(function(dual,s) for s in ('static void dual_host_reset_rpc(', 'void matrix_slave_scan_user(void)'))
+kb += '\n' + '\n'.join('static '+function(board,s) for s in ('void matrix_scan_kb(void)', 'void matrix_slave_scan_kb(void)'))
 main = r'''
 static bool matrix_task(void) {
     matrix[thisHand] ^= 1;
@@ -79,18 +96,24 @@ int main(void) {
     protocol_keyboard_task(); assert(polls==2 && us==204000 && matrix[2]==0);
     assert(swaps==1 && !swap_pending);
     master=false; thisHand=2;thatHand=0;
+    uint8_t ack=0;
+    dual_host_reset_rpc(0,NULL,1,&ack); assert(ack==1 && reset_pending);
+    now=101;
     qp_lvgl_flush_input_service();
+    assert(!resets && reset_pending && "must not reset a slave inside LVGL");
 #ifdef KEYBOARD_ergohaven_phenom_micro_rev1
-    assert(slave_publications==0 && matrix[2]==0 && local_passes==3 && "Micro peripheral must not scan/publish inside LVGL");
-    protocol_keyboard_task();
+    assert(!slave_publications && !matrix[2] && !edges);
+#else
+    assert(slave_publications==1 && matrix[2]==1 && edges==1);
 #endif
-    assert(slave_publications==1 && matrix[2]==1 && local_passes==4);
+    protocol_keyboard_task();
+    assert(resets==1 && !reset_pending);
 }
 '''
 with tempfile.TemporaryDirectory() as td:
     d=Path(td)
     (d/'test.c').write_text(pre+local+post+guard+kb+main)
     flags = ['-DKEYBOARD_ergohaven_phenom_micro_rev1', '-DPHENOM_LCD_QP_REFRESH'] if '--micro' in sys.argv else []
-    subprocess.run(['gcc','-std=c11','-Wall','-Werror','-Wno-unused-function','-DEH_DUAL_HOST_ENABLE',*flags,str(d/'test.c'),'-o',str(d/'test')],check=True)
+    subprocess.run(['gcc','-std=c11','-Wall','-Werror','-Wno-unused-function','-DEH_DUAL_HOST_ENABLE','-DPHENOM_LCD_SM62_MODES',*flags,str(d/'test.c'),'-o',str(d/'test')],check=True)
     subprocess.run([str(d/'test')],check=True)
-print('PASS: post-flush preserves held peer keys and skips the initiator poll; peripheral publication remains live' + (' only from ordinary scan on Micro' if flags else ''))
+print('PASS: post-flush preserves held peer keys, defers Dual Host swap/reset until ordinary scan and preserves peripheral publication policy')
