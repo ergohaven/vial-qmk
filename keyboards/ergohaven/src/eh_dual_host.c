@@ -119,6 +119,31 @@ static void eh_dual_host_pref_write_sm62(uint8_t pref) {
         sm62_flash_end();
     }
 }
+
+// Read the record's keymap_sync_needed flag without touching pref. A blank or
+// CRC-bad record reports 0 (no pull needed) -- the same fail-safe as pref_read.
+static uint8_t eh_dual_host_pref_read_ksn_sm62(void) {
+    eh_pref_record_t rec;
+    eeconfig_read_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
+    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) return 0;
+    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) return 0;
+    return rec.keymap_sync_needed ? 1 : 0;
+}
+
+// Clear keymap_sync_needed after a successful pull, preserving pref/marker/version.
+// Main-loop only (takes flash admission), same contract as pref_write_sm62.
+static void eh_dual_host_pref_clear_ksn_sm62(void) {
+    eh_pref_record_t rec;
+    eeconfig_read_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
+    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) return;
+    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) return;
+    rec.keymap_sync_needed = 0;
+    rec.crc = eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc));
+    if (sm62_flash_begin()) {
+        eeconfig_update_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
+        sm62_flash_end();
+    }
+}
 #endif // EH_DUAL_HOST_PREF_SM62
 
 static uint8_t eh_dual_host_pref_read(void) {
@@ -335,12 +360,85 @@ static void eh_dual_host_perform_swap(void) {
     }
 }
 
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+/*
+ * sm62 client-side keymap pull. After a swap the new master boots with a
+ * stale/factory keymap; the committed preference record carries ksn=1
+ * (keymap_sync_needed), so on the first main-loop ticks it fetches the whole
+ * keymap image from the demoted peer (which serves it read-only via
+ * dual_host_keymap_pull_rpc), CRC-checks every chunk, and only then applies the
+ * complete image in one main-loop update_buffer and clears ksn. A chunk that
+ * fails EH_PULL_MAX_RETRY times aborts WITHOUT applying anything, so a corrupt
+ * image can never reach NVM; #44 auto-reverses off eh_pull_aborted.
+ * EH_PULL_IMAGE_SIZE is the same expression transfer_end() returns, so the
+ * staging buffer always matches the transfer region exactly.
+ */
+#define EH_PULL_IMAGE_SIZE (DYNAMIC_KEYMAP_LAYER_COUNT * MATRIX_ROWS * MATRIX_COLS * 2)
+#define EH_PULL_BUDGET     4 // chunks per tick; keeps split-watchdog pings + display fed
+#define EH_PULL_MAX_RETRY  3
+
+static uint8_t  eh_pull_image[EH_PULL_IMAGE_SIZE]; // whole-image staging (keymap matrix)
+static uint8_t  eh_pull_resp[EH_KEYMAP_CHUNK + 2]; // one chunk + its crc16
+static bool     eh_pull_active;
+static bool     eh_pull_checked; // ksn latched once per boot
+static bool     eh_pull_wanted;  // ksn was 1 -> a pull is due this boot
+static bool     eh_pull_aborted; // 1 = gave up; #44 auto-reverses
+static uint32_t eh_pull_next;    // next offset to fetch (transfer_start() == 0)
+static uint32_t eh_pull_end;     // inclusive last offset
+static uint8_t  eh_pull_retry;
+
+static void eh_dual_host_pull_task(void) {
+    if (eh_pull_aborted || !is_keyboard_master() || !is_transport_connected()) return;
+    if (!eh_pull_checked) { // read the record once per boot, not every tick
+        eh_pull_checked = true;
+        eh_pull_wanted  = eh_dual_host_pref_read_ksn_sm62() != 0;
+    }
+    if (!eh_pull_wanted) return; // no sync due (or this boot's pull already finished)
+    if (!eh_pull_active) {
+        eh_pull_active = true;
+        eh_pull_next   = nvm_dynamic_keymap_transfer_start(); // 0
+        eh_pull_end    = nvm_dynamic_keymap_transfer_end();
+        eh_pull_retry  = EH_PULL_MAX_RETRY;
+    }
+    for (uint8_t n = 0; n < EH_PULL_BUDGET && eh_pull_next <= eh_pull_end && !eh_pull_aborted; n++) {
+        uint32_t remain = eh_pull_end - eh_pull_next + 1;
+        uint16_t len    = remain > EH_KEYMAP_CHUNK ? (uint16_t)EH_KEYMAP_CHUNK : (uint16_t)remain;
+        uint8_t  req[EH_KEYMAP_HDR_LEN];
+        req[0] = (uint8_t)eh_pull_next;         req[1] = (uint8_t)(eh_pull_next >> 8);
+        req[2] = (uint8_t)(eh_pull_next >> 16); req[3] = (uint8_t)(eh_pull_next >> 24);
+        req[4] = (uint8_t)len;                  req[5] = (uint8_t)(len >> 8);
+        if (!transaction_rpc_exec(RPC_DUAL_HOST_KEYMAP_PULL, EH_KEYMAP_HDR_LEN, req, (uint8_t)(len + 2), eh_pull_resp)) {
+            if (--eh_pull_retry == 0) { eh_pull_aborted = true; eh_pull_active = false; }
+            continue;
+        }
+        uint16_t want = (uint16_t)eh_pull_resp[len] | ((uint16_t)eh_pull_resp[len + 1] << 8);
+        if (want != eh_pref_crc16(eh_pull_resp, (uint8_t)len)) {
+            if (--eh_pull_retry == 0) { eh_pull_aborted = true; eh_pull_active = false; }
+            continue;
+        }
+        for (uint16_t i = 0; i < len; i++) eh_pull_image[eh_pull_next + i] = eh_pull_resp[i];
+        eh_pull_next += len;
+        eh_pull_retry = EH_PULL_MAX_RETRY;
+    }
+    if (eh_pull_next > eh_pull_end) { // whole image staged, every chunk CRC-ok
+        nvm_dynamic_keymap_update_buffer(0, EH_PULL_IMAGE_SIZE, eh_pull_image);
+        eh_dual_host_pref_clear_ksn_sm62();
+        eh_pull_active = false;
+        eh_pull_wanted = false; // done for this boot
+        eh_pull_next   = 0;
+    }
+}
+#endif // EH_DUAL_HOST_KEYMAP_PULL
+
 void eh_dual_host_task(void) {
     if (swap_pending) {
         swap_pending = false;
         eh_dual_host_perform_swap();
         return;
     }
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+    eh_dual_host_pull_task();
+#endif
     eh_dual_host_resolve_role();
 }
 
