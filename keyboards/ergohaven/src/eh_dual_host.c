@@ -45,11 +45,94 @@ static uint32_t reset_pending_since;
 // dead (0 = transport healthy, or we are not master). See eh_dual_host_task().
 static uint32_t resolve_start;
 
+#ifdef EH_DUAL_HOST_PREF_SM62
+/*
+ * sm62 preference backend.
+ *
+ * sm62 keeps VIA_EEPROM_LAYOUT_OPTIONS_SIZE at 1 — widening it to reach a spare
+ * pref bit would shift the legacy EEPROM layout — so the preference cannot live
+ * in the VIA layout-options word. It is persisted instead in the
+ * KB_SETTINGS_LED_COLORS block, which sm62 leaves unused (RGBLIGHT_ENABLE and
+ * RGB_MATRIX_ENABLE are both off, enforced by an #error guard in sm62/config.h).
+ * The block keeps its declared size, so no later EEPROM offset moves. The keymap
+ * itself is PULLED by the new master (EH_DUAL_HOST_KEYMAP_PULL) because sm62's
+ * flash_guard forbids NVM writes from the RPC worker. See
+ * SM62_DUAL_HOST_DESIGN.md sections 1.1-1.3 and 2.
+ */
+#include <eeconfig.h>
+#include "keyboards/ergohaven/sm62/flash_guard.h" // sm62_flash_begin / sm62_flash_end
+
+#define EH_SM62_PREF_MARKER  0xE6D6u
+#define EH_SM62_PREF_VERSION 1u
+
+typedef struct __attribute__((packed)) {
+    uint16_t marker;             // EH_SM62_PREF_MARKER
+    uint8_t  version;            // EH_SM62_PREF_VERSION
+    uint8_t  pref;               // EH_DUAL_HOST_PREF_LEFT / _RIGHT
+    uint8_t  keymap_sync_needed; // 1 = the new master must pull the keymap
+    uint8_t  reserved[2];
+    uint16_t crc;                // CRC16-CCITT over the bytes preceding this field
+} eh_pref_record_t;
+
+STATIC_ASSERT(sizeof(eh_pref_record_t) <= KB_SETTINGS_LED_COLORS_SIZE,
+              "eh_pref_record_t must fit the KB_SETTINGS_LED_COLORS block");
+
+// CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF); mirrors app_layout_crc16_byte (hid.c).
+static uint16_t eh_pref_crc16(const void *data, uint8_t size) {
+    const uint8_t *p = data;
+    uint16_t crc = 0xFFFF;
+    while (size--) {
+        crc ^= (uint16_t)(*p++) << 8;
+        for (uint8_t bit = 0; bit < 8; bit++) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+static uint8_t eh_dual_host_pref_read_sm62(void) {
+    eh_pref_record_t rec;
+    eeconfig_read_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
+    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) {
+        return EH_DUAL_HOST_PREF_LEFT; // blank/corrupt record -> factory default
+    }
+    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) {
+        return EH_DUAL_HOST_PREF_LEFT;
+    }
+    return rec.pref == EH_DUAL_HOST_PREF_RIGHT ? EH_DUAL_HOST_PREF_RIGHT : EH_DUAL_HOST_PREF_LEFT;
+}
+
+static void eh_dual_host_pref_write_sm62(uint8_t pref) {
+    eh_pref_record_t rec;
+    rec.marker             = EH_SM62_PREF_MARKER;
+    rec.version            = EH_SM62_PREF_VERSION;
+    rec.pref               = pref;
+    rec.keymap_sync_needed = 1; // any preference change implies a fresh keymap sync
+    rec.reserved[0]        = 0;
+    rec.reserved[1]        = 0;
+    rec.crc = eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc));
+    // sm62 gates flash erase/program behind sm62_flash_begin/end (flash_guard).
+    // This runs from the main loop (perform_swap / the slave apply path), never
+    // the RPC worker, so taking admission here is legal.
+    if (sm62_flash_begin()) {
+        eeconfig_update_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
+        sm62_flash_end();
+    }
+}
+#endif // EH_DUAL_HOST_PREF_SM62
+
 static uint8_t eh_dual_host_pref_read(void) {
+#ifdef EH_DUAL_HOST_PREF_SM62
+    return eh_dual_host_pref_read_sm62();
+#else
     return (via_get_layout_options() & EH_DUAL_HOST_PREF_MASK) ? EH_DUAL_HOST_PREF_RIGHT : EH_DUAL_HOST_PREF_LEFT;
+#endif
 }
 
 static void eh_dual_host_pref_write(uint8_t pref) {
+#ifdef EH_DUAL_HOST_PREF_SM62
+    eh_dual_host_pref_write_sm62(pref);
+#else
     uint32_t raw = via_get_layout_options();
     raw &= ~EH_DUAL_HOST_PREF_MASK;
     if (pref == EH_DUAL_HOST_PREF_RIGHT) {
@@ -57,6 +140,7 @@ static void eh_dual_host_pref_write(uint8_t pref) {
     }
     // Persists to NVM and updates the runtime copy (via_set_layout_options_kb).
     via_set_layout_options(raw);
+#endif
 }
 
 static void eh_dual_host_become_slave(void) {

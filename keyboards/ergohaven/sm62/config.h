@@ -29,14 +29,35 @@
 #define EH_APP_LAYOUT_ENABLE
 #define EH_SM62_SPLIT_RUNTIME_ENABLE
 #define RPC_M2S_BUFFER_SIZE 40
-#define SPLIT_TRANSACTION_IDS_USER RPC_SYNC_HID, RPC_SM62_DIAG, RPC_SM62_SETTINGS, RPC_SM62_APP_LAYOUT, RPC_RUEN_GEOMETRY
+// Dual-host keymap pull: the new master receives keymap chunks as the RPC
+// response (target2initiator, S2M). Default 32 would need ~70 round trips for
+// a 16-layer matrix; 255 cuts that to ~9 (phenom_mini raises M2S the same way).
+#define RPC_S2M_BUFFER_SIZE 255
+#define SPLIT_TRANSACTION_IDS_USER RPC_SYNC_HID, RPC_SM62_DIAG, RPC_SM62_SETTINGS, RPC_SM62_APP_LAYOUT, RPC_RUEN_GEOMETRY, RPC_DUAL_HOST_CONFIG, RPC_DUAL_HOST_KEYMAP_PULL, RPC_DUAL_HOST_RESET
 #define SPLIT_MODS_ENABLE
 #define SPLIT_ACTIVITY_ENABLE
 #define SPLIT_LAYER_STATE_ENABLE
 #define SPLIT_LED_STATE_ENABLE
 #define SPLIT_WATCHDOG_ENABLE
+// sm62 reboots carry a heavier RTOS/display re-init than phenom; the 3000ms
+// default can fire while the peer is still coming back up after a swap.
+#define SPLIT_WATCHDOG_TIMEOUT 10000
 #define SPLIT_MAX_CONNECTION_ERRORS 10 // tolerate transient display/flash stalls before declaring the slave absent
 #define SM62_DEFER_HID_RELAY
+
+// Dual-host master swap (src/eh_dual_host.c). sm62 has no free VIA
+// layout-options bit (VIA_EEPROM_LAYOUT_OPTIONS_SIZE stays 1; widening it would
+// shift the legacy EEPROM), so the preference is persisted in the
+// KB_SETTINGS_LED_COLORS block, which sm62 leaves unused. The keymap is PULLED
+// by the new master because sm62's flash_guard forbids NVM writes from the RPC
+// worker. See SM62_DUAL_HOST_DESIGN.md sections 1.1-1.3 and 2.
+#if defined(RGBLIGHT_ENABLE) || defined(RGB_MATRIX_ENABLE)
+#error "EH_DUAL_HOST_PREF_SM62 borrows the KB_SETTINGS_LED_COLORS block; sm62 must keep RGBLIGHT_ENABLE/RGB_MATRIX_ENABLE off"
+#endif
+#define EH_DUAL_HOST_ENABLE
+#define EH_DUAL_HOST_PREF_SM62
+#define EH_DUAL_HOST_KEYMAP_PULL
+#define EH_DUAL_HOST_CONFIG_RPC RPC_DUAL_HOST_CONFIG
 
 #define SPI_DRIVER SPID0
 #define SPI_SCK_PIN GP2
