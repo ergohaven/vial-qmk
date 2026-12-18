@@ -130,7 +130,7 @@ int main(void) {
                 self.assertEqual(result.returncode, 0)
 
     def test_descriptor_preserves_ordinary_fields_and_exact_consumers(self):
-        old = subprocess.check_output(['git', 'show', 'HEAD:' + DESCRIPTOR], cwd=ROOT, text=True)
+        old = subprocess.check_output(['git', 'show', '2fcf8abef98b5f65802d8942f6ca9c0f6e69d659:' + DESCRIPTOR], cwd=ROOT, text=True)
         expected = re.sub(r'^.*"title": "Encoder interval".*\n', '', old, flags=re.M)
         expected = expected.replace('"1250 ms", "1500 ms"]', '"1250 ms", "1500 ms", "1750 ms", "2000 ms", "2250 ms", "2500 ms", "2750 ms", "3000 ms"]')
         actual = (ROOT / DESCRIPTOR).read_text()
@@ -159,7 +159,7 @@ int main(void) {
                 self.assertFalse(any(f['qsid'] in (325, 326) for f in all_fields))
                 self.assertEqual([f['qsid'] for f in all_fields if f['title'] == 'Encoder steps'], [376, 377])
                 # Layout/picker/direction data and all other authored includes stay unchanged.
-                original = subprocess.check_output(['git', 'show', 'HEAD:' + path], cwd=ROOT, text=True)
+                original = subprocess.check_output(['git', 'show', '2fcf8abef98b5f65802d8942f6ca9c0f6e69d659:' + path], cwd=ROOT, text=True)
                 current = (ROOT / path).read_text().replace('#include "keyboards/ergohaven/src/json/settings_phenom_display.inc"\n,\n', '')
                 self.assertEqual(current, original)
 

@@ -1,5 +1,5 @@
 {
-  "keyboards/ergohaven/config.h": "2bd46639c2ad59bee54cc80fd629f5624fde7be29465561cc1a6f483f3a9bf2a",
+  "keyboards/ergohaven/config.h": "ead6ce557e092de25b4a3089cc125ead17945bcf320121d58a77db71e16f583b",
   "keyboards/ergohaven/sm62/config.h": "ad54a4c351d09f9df9370398f7e403a0eb1345c908702d3244cbfc4779403874",
   "keyboards/ergohaven/sm62/rules.mk": "8451e2dcb56ae35ae8213861a49dd859c1eb8b940ae7ac7a0d3b77ae05cf2af7",
   "keyboards/ergohaven/sm62/keyboard.json": "9ccbd9df9fb7264e0f3f142c9c2e706bde1d0b24f7f5884aadafa1dabb49b214",

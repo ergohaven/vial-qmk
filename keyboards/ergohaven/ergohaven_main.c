@@ -527,6 +527,12 @@ void matrix_scan_kb(void) { // The very important timer.
     }
 
 #ifdef EH_DUAL_HOST_ENABLE
+#    ifdef PHENOM_LCD_SM62_INPUT_SERVICE
+    extern bool phenom_lcd_local_scan_active(void);
+    // A swap can block on split traffic and change role. Only consume it
+    // from the ordinary keyboard task, outside the LVGL flush stack.
+    if (!phenom_lcd_local_scan_active())
+#    endif
     eh_dual_host_task();
 #endif
 
