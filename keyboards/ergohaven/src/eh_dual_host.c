@@ -372,6 +372,36 @@ static void dual_host_keymap_write_rpc(uint8_t in_len, const void *in_data, uint
 }
 #endif // !EH_DUAL_HOST_KEYMAP_PULL
 
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+// Peer-side server for the sm62 pull. The new master requests one keymap chunk
+// by offset; this half serves it READ-ONLY out of its own NVM. No flash write
+// happens here, so — unlike the phenom push (dual_host_keymap_write_rpc) — it is
+// safe to run directly in the RPC worker. The requester knows len, so it reads
+// len+2 bytes back and checks the CRC; a dropped/corrupt frame fails the check
+// and the chunk is retried (bounded), then the swap auto-reverses (#44).
+//   request  (i2t): offset(u32 LE) + len(u16 LE)          = EH_KEYMAP_HDR_LEN
+//   response (t2i): payload(len) + crc16(payload)(u16 LE) = len + 2
+// Out-of-range / short buffer: out_data is left untouched, so the requester's
+// CRC check fails rather than applying a partial or wrong-region chunk.
+static void dual_host_keymap_pull_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
+    if (in_len >= EH_KEYMAP_HDR_LEN && in_data != NULL && out_data != NULL) {
+        const uint8_t *in = (const uint8_t *)in_data;
+        uint32_t off = (uint32_t)in[0] | ((uint32_t)in[1] << 8) | ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
+        uint16_t len = (uint16_t)(in[4] | (in[5] << 8));
+        uint32_t start = nvm_dynamic_keymap_transfer_start();
+        uint32_t end   = nvm_dynamic_keymap_transfer_end();
+        if (off >= start && (uint64_t)off + len <= (uint64_t)end + 1 &&
+            (uint32_t)len + 2u <= out_len) {
+            uint8_t *payload = (uint8_t *)out_data;
+            nvm_dynamic_keymap_read_buffer(off, len, payload);
+            uint16_t crc = eh_pref_crc16(payload, (uint8_t)len);
+            payload[len]     = (uint8_t)(crc & 0xFF);
+            payload[len + 1] = (uint8_t)(crc >> 8);
+        }
+    }
+}
+#endif // EH_DUAL_HOST_KEYMAP_PULL
+
 static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
     if (out_len >= 1 && out_data != NULL) {
         ((uint8_t *)out_data)[0] = 1;
@@ -384,6 +414,8 @@ static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out
 void eh_dual_host_post_init(void) {
 #ifndef EH_DUAL_HOST_KEYMAP_PULL
     transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_WRITE, dual_host_keymap_write_rpc);
+#else
+    transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_PULL, dual_host_keymap_pull_rpc);
 #endif
     transaction_register_rpc(RPC_DUAL_HOST_RESET, dual_host_reset_rpc);
 }
