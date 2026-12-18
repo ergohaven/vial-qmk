@@ -280,7 +280,9 @@ static void eh_dual_host_perform_swap(void) {
     }
 
     uint8_t  old_pref = eh_dual_host_pref_read();
+#ifndef EH_DUAL_HOST_KEYMAP_PULL
     uint32_t old_raw  = via_get_layout_options(); // layout word carrying the OLD pref
+#endif
     uint8_t  new_pref = is_keyboard_left() ? EH_DUAL_HOST_PREF_RIGHT : EH_DUAL_HOST_PREF_LEFT;
 
     // 1. Release everything towards the current host.
@@ -306,9 +308,12 @@ static void eh_dual_host_perform_swap(void) {
     // keymap_sync_needed flag it is about to receive in the preference record.
 #endif
 
-    // 3. Commit the preference: write it locally, then push the layout word to
-    //    the peer. This is the commit point — everything after is best-effort.
+    // 3. Commit the preference: write it locally, then push it to the peer.
+    //    This is the commit point — everything after is best-effort.
     eh_dual_host_pref_write(new_pref);
+#ifndef EH_DUAL_HOST_KEYMAP_PULL
+    // phenom: the pref rides in the VIA layout-options word; the peer's
+    // housekeeping handler writes it straight to EEPROM (no flash_guard there).
     uint32_t raw = via_get_layout_options();
     uint8_t  ack = 0;
     if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(raw), &raw, 1, &ack) || ack != 1) {
@@ -321,6 +326,23 @@ static void eh_dual_host_perform_swap(void) {
         (void)transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(old_raw), &old_raw, 1, &rb_ack);
         return;
     }
+#else
+    // sm62: the pref lives in the LED_COLORS record (no free VIA layout-options
+    // bit) and the peer's flash_guard forbids an NVM write from its RPC worker,
+    // so push the pref byte. The peer stages it and its main loop commits
+    // {pref, ksn=1} to flash BEFORE it acks the reset, so a reboot can never
+    // precede the commit.
+    uint8_t pref_byte = new_pref;
+    uint8_t ack = 0;
+    if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(pref_byte), &pref_byte, 1, &ack) || ack != 1) {
+        dprintln("EH dual-host: swap aborted, peer refused the pref sync");
+        eh_dual_host_pref_write(old_pref); // roll back locally
+        uint8_t rb_byte = old_pref;        // best-effort re-push the OLD pref
+        uint8_t rb_ack = 0;
+        (void)transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(rb_byte), &rb_byte, 1, &rb_ack);
+        return;
+    }
+#endif
 
     // 4. Ask the peer to reset into master. It reboots, re-enumerates on its own
     //    (now-live) host and comes up as the preferred master. We then step down
@@ -500,7 +522,54 @@ static void dual_host_keymap_pull_rpc(uint8_t in_len, const void *in_data, uint8
 }
 #endif // EH_DUAL_HOST_KEYMAP_PULL
 
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+/*
+ * sm62 preference sync. The half that is ABOUT to become master receives the new
+ * preferred-master byte from the demoting master. sm62 has flash_guard, so the
+ * RPC worker may NOT write NVM: the worker only stages the byte, and the main
+ * loop (matrix_slave_scan_user) commits {pref, ksn=1} to flash and raises
+ * eh_cfg_applied. The reset RPC gates on eh_cfg_applied so the peer can never
+ * reboot before the record is committed -- a reboot into the old pref would
+ * leave both halves pointing at the old master and deadlock the next boot.
+ * Mirrors the app-layout stage-in-worker / apply-in-main-loop split.
+ */
+static uint8_t eh_cfg_staged_pref; // preferred-master byte handed over by the worker
+static bool    eh_cfg_staged;      // 1 = staged, main loop must commit it
+static bool    eh_cfg_applied;     // 1 = committed to flash, reset may proceed
+
+static void dual_host_config_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
+    uint8_t ack = 0;
+    if (in_len == 1 && in_data != NULL && out_len >= 1 && out_data != NULL) {
+        eh_cfg_staged_pref = ((const uint8_t *)in_data)[0];
+        eh_cfg_staged      = true;
+        eh_cfg_applied     = false; // a fresh record supersedes any earlier commit
+        ack                = 1;
+    }
+    if (out_len >= 1 && out_data != NULL) ((uint8_t *)out_data)[0] = ack;
+}
+
+// Main-loop commit (flash admission is legal here, NOT in the worker). Writes
+// {pref=staged, ksn=1} so the post-reboot master pulls a fresh keymap (see §5).
+static void eh_dual_host_cfg_apply_staged(void) {
+    if (!eh_cfg_staged) return;
+    uint8_t pref = eh_cfg_staged_pref;
+    eh_cfg_staged = false;
+    eh_dual_host_pref_write(pref);
+    eh_cfg_applied = true;
+}
+#endif // EH_DUAL_HOST_KEYMAP_PULL
+
 static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+    // sm62: do not let the peer reboot before the staged preference record is
+    // committed to flash (main loop). ack=0 makes the master retry until then;
+    // without this gate a reboot could precede the write and the next boot would
+    // resolve back to the old master.
+    if (!eh_cfg_applied) {
+        if (out_len >= 1 && out_data != NULL) ((uint8_t *)out_data)[0] = 0;
+        return;
+    }
+#endif
     if (out_len >= 1 && out_data != NULL) {
         ((uint8_t *)out_data)[0] = 1;
     }
@@ -514,6 +583,11 @@ void eh_dual_host_post_init(void) {
     transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_WRITE, dual_host_keymap_write_rpc);
 #else
     transaction_register_rpc(RPC_DUAL_HOST_KEYMAP_PULL, dual_host_keymap_pull_rpc);
+    // sm62: the incoming master receives the new preferred-master byte here (the
+    // worker stages it, the main loop commits it -- flash_guard forbids an NVM
+    // write from the worker). phenom rides RPC_PHENOM_CONFIG's existing
+    // housekeeping handler instead, so it registers nothing here.
+    transaction_register_rpc(EH_DUAL_HOST_CONFIG_RPC, dual_host_config_rpc);
 #endif
     transaction_register_rpc(RPC_DUAL_HOST_RESET, dual_host_reset_rpc);
 }
@@ -541,6 +615,13 @@ void matrix_slave_scan_user(void) {
         last_rgb_layer_state = cur;
         layer_state_set_rgb(cur);
     }
+#endif
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+    // sm62: commit the preference record the RPC worker staged BEFORE honouring a
+    // deferred reset. (a)-then-(b) within one scan guarantees {pref, ksn=1} is on
+    // flash before the peer reboots into master; eh_cfg_applied also un-gates the
+    // reset RPC on this side.
+    eh_dual_host_cfg_apply_staged();
 #endif
     // Runs on the slave every matrix scan: honour a deferred reset commit.
     if (reset_pending && timer_elapsed32(reset_pending_since) > 100) {
