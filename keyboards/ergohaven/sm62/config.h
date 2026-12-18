@@ -59,6 +59,22 @@
 #define EH_DUAL_HOST_KEYMAP_PULL
 #define EH_DUAL_HOST_CONFIG_RPC RPC_DUAL_HOST_CONFIG
 
+// Single-PC dual-host boot race (RC0): the host-less half blocks in
+// split_pre_init for SPLIT_USB_TIMEOUT (split_util.c:68-76) before it can
+// answer as slave, so the peer master sees a dead link for that whole window.
+// 5000 ms mirrors the hardware-verified phenom_mini precedent
+// (phenom_mini/rev1/config.h:35) for VBUS-backfeed-slowed enumeration; sm62
+// had no override and lived on the 2000 ms default.
+// The resolve debounce must stay above the peer's boot window
+// (SPLIT_USB_TIMEOUT + ~2 s init / connection-error-accumulation margin), or
+// the non-preferred master demotes itself before the peer's slave responder
+// is up — a regression vs the old 2000/3000 pair when USB_ACTIVE arrives fast.
+// Keep the two defines coupled; the expression tracks any future
+// SPLIT_USB_TIMEOUT bump. Watchdog assert (split_util.c:93: 5000 <
+// SPLIT_WATCHDOG_TIMEOUT 10000) still holds.
+#define SPLIT_USB_TIMEOUT 5000
+#define EH_RESOLVE_DEBOUNCE_MS (SPLIT_USB_TIMEOUT + 2000u)
+
 #define SPI_DRIVER SPID0
 #define SPI_SCK_PIN GP2
 #define SPI_MOSI_PIN GP3
