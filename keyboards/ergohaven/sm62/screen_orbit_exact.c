@@ -3,8 +3,14 @@
 
 #include <lvgl.h>
 
-#include "ergohaven.h"
-#include "src/display/eh_display.h"
+#ifdef PHENOM_LCD_QP_REFRESH
+#    include "src/phenom_sm62/modes.h"
+#    include <stdlib.h>
+#    define display_diag_mark(stage) ((void)(stage))
+#else
+#    include "ergohaven.h"
+#    include "src/display/eh_display.h"
+#endif
 
 LV_IMG_DECLARE(sm62_layer_04);
 LV_IMG_DECLARE(anim_00); LV_IMG_DECLARE(anim_01); LV_IMG_DECLARE(anim_02); LV_IMG_DECLARE(anim_03);
@@ -162,8 +168,13 @@ static void screen_orbit_init(void) {
     lv_img_set_src(fallback_image, &sm62_layer_04);
     lv_obj_set_pos(fallback_image, 0, 0);
 
+#ifdef PHENOM_LCD_QP_REFRESH
+    // Phenom's LVGL object heap intentionally cannot hold a 105 KiB canvas.
+    static uint16_t pixels[ORBIT_WIDTH * ORBIT_HEIGHT];
+#else
     uint16_t *pixels = lv_mem_alloc(ORBIT_WIDTH * ORBIT_HEIGHT * sizeof(uint16_t));
     if (!pixels) return;
+#endif
     frame_buffer.header.always_zero = 0;
     frame_buffer.header.w = ORBIT_WIDTH;
     frame_buffer.header.h = ORBIT_HEIGHT;
@@ -211,6 +222,10 @@ static void screen_orbit_load(void) {
 
 static void screen_orbit_housekeep(void) {
     if (!animation_ready || frame_in_flight) return;
+#ifdef PHENOM_LCD_QP_REFRESH
+    // Compose when the next lease is due, not between cooperative bands.
+    if (timer_elapsed32(animation_timer) < ORBIT_FRAME_MS) return;
+#endif
     if (!frame_drawn) {
         draw_stars(&frame_buffer);
         if (frame_index >= 0) {
@@ -218,7 +233,9 @@ static void screen_orbit_housekeep(void) {
             draw_flame(flame_frames[frame_index], &frame_buffer);
         }
         frame_drawn = true;
+#ifndef PHENOM_LCD_QP_REFRESH
         return;
+#endif
     }
     if (timer_elapsed32(animation_timer) < ORBIT_FRAME_MS) return;
 
@@ -246,6 +263,11 @@ static void screen_orbit_housekeep(void) {
 }
 
 void sm62_orbit_frame_completed(void) { frame_in_flight = false; }
+#ifdef PHENOM_LCD_QP_REFRESH
+bool phenom_sm62_orbit_due(uint32_t now) {
+    return animation_ready && now - animation_timer >= ORBIT_FRAME_MS;
+}
+#endif
 
 const eh_screen_t eh_screen_orbit = {
     .init = screen_orbit_init,

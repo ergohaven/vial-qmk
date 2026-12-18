@@ -13,6 +13,10 @@
 #include "hid.h"
 #include "version.h"
 
+#ifdef PHENOM_LCD_SM62_MODES
+extern void phenom_sm62_keyevent(bool left, uint8_t row, uint8_t col, bool pressed, uint32_t now);
+#endif
+
 
 #ifdef AUDIO_ENABLE
 float base_sound[][2] = SONG(TERMINAL_SOUND);
@@ -158,6 +162,10 @@ bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
         }
         return false; // never leak the swap hotkey to the host
     }
+#endif
+#ifdef PHENOM_LCD_SM62_MODES
+    if (IS_KEYEVENT(record->event) && record->event.key.row < MATRIX_ROWS && record->event.key.col < MATRIX_COLS)
+        phenom_sm62_keyevent(is_keyboard_left(), record->event.key.row, record->event.key.col, record->event.pressed, timer_read32());
 #endif
 #if defined(EH_HAS_DISPLAY) || defined(EH_APP_LAYOUT_ENABLE)
 #    if defined(ENCODER_ENABLE) && defined(ENCODER_MAP_ENABLE)
@@ -525,7 +533,7 @@ void matrix_scan_kb(void) { // The very important timer.
     matrix_scan_user();
 }
 
-#if defined(KEYBOARD_ergohaven_sm62) && defined(EH_HAS_DISPLAY) && defined(SPLIT_KEYBOARD)
+#if defined(SPLIT_KEYBOARD) && ((defined(KEYBOARD_ergohaven_sm62) && defined(EH_HAS_DISPLAY)) || defined(PHENOM_LCD_SM62_MODES))
 void matrix_slave_scan_kb(void) {
     /* matrix_post_scan dispatches peripherals here, not to matrix_scan_kb.
      * Read only this half's cooked rows (debounce writes at its hand offset).
@@ -535,8 +543,15 @@ void matrix_slave_scan_kb(void) {
     for (uint8_t row = 0; row < MATRIX_ROWS / 2; ++row) {
         matrix_row_t current = matrix_get_row(offset + row);
         matrix_row_t changed = current ^ previous_display_matrix[row];
-        for (uint8_t col = 0; col < MATRIX_COLS; ++col)
-            if (changed & ((matrix_row_t)1 << col)) display_process_keyevent(offset + row, col, (current & ((matrix_row_t)1 << col)) != 0);
+        for (uint8_t col = 0; col < MATRIX_COLS; ++col) {
+            matrix_row_t mask = (matrix_row_t)1 << col;
+            if (!(changed & mask)) continue;
+#ifdef PHENOM_LCD_SM62_MODES
+            phenom_sm62_keyevent(offset == 0, offset + row, col, (current & mask) != 0, timer_read32());
+#else
+            display_process_keyevent(offset + row, col, (current & mask) != 0);
+#endif
+        }
         previous_display_matrix[row] = current;
     }
     matrix_slave_scan_user();

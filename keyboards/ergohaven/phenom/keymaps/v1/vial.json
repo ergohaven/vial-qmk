@@ -10,6 +10,8 @@
     "settings": [
 #include "keyboards/ergohaven/src/json/settings_phenom_modules_invert_axes.json"
 ,
+#include "keyboards/ergohaven/src/json/settings_phenom_display.inc"
+,
 #include "keyboards/ergohaven/src/json/settings_leds.json"
 ,
 #include "keyboards/ergohaven/src/json/settings_ruen_phenom.json"

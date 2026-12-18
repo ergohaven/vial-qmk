@@ -732,6 +732,23 @@ void quantum_task(void) {
 #endif
 }
 
+#ifdef PHENOM_LCD_SM62_INPUT_SERVICE
+// The display yield runs local matrix/debounce/action work only. Keep the
+// potentially blocking initiator poll in the ordinary keyboard task.
+static bool phenom_lcd_local_scan;
+bool phenom_lcd_local_scan_active(void) { return phenom_lcd_local_scan; }
+void phenom_lcd_matrix_service(void) {
+#    if defined(KEYBOARD_ergohaven_phenom_micro_rev1) && defined(PHENOM_LCD_QP_REFRESH)
+    // Micro sends one QP band per outer turn. Let its peripheral publish
+    // matrix rows from the next ordinary scan, not from inside LVGL's flush.
+    if (!is_keyboard_master()) return;
+#    endif
+    phenom_lcd_local_scan = true;
+    if (matrix_task()) last_matrix_activity_trigger();
+    phenom_lcd_local_scan = false;
+}
+#endif
+
 /** \brief Main task that is repeatedly called as fast as possible. */
 void keyboard_task(void) {
     __attribute__((unused)) bool activity_has_occurred = false;
