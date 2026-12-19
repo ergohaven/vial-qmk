@@ -8,9 +8,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from ci_ergohaven_release_scope import REQUIRED_RELEASE_TARGETS
-from prepare_ergohaven_release import prepare, validate_release_version
+from firmware_checkpoints import Checkpoints, checkpoint_root, tools_identity
+from prepare_ergohaven_release import prepare, validate_release_version, validate_uf2
 
 ROOT = Path(__file__).resolve().parents[1]
 ARM_GCC_VERSION = '15.2.0'
@@ -49,6 +51,17 @@ def toolchain_version():
     return version
 
 
+def checkpoint_inputs():
+    tools = ('make', 'qmk', 'python3', 'cpp', 'arm-none-eabi-gcc', 'arm-none-eabi-as',
+             'arm-none-eabi-ld', 'arm-none-eabi-ar', 'arm-none-eabi-objcopy')
+    # GCC's frontend and multilib location can override what PATH suggests.
+    gcc = 'arm-none-eabi-gcc'
+    programs = [checked_output(gcc, '-print-prog-name=' + name)
+                for name in ('cc1', 'collect2', 'as', 'ld')]
+    return {'tools': tools_identity((*tools, *programs), ROOT), 'qmk': checked_output('qmk', '--version'),
+            'search': checked_output(gcc, '-print-search-dirs')}
+
+
 def build_firmware(keyboard, keymap, build_dir, jobs):
     # Do not inherit make overrides or a personal userspace/config. SKIP_GIT
     # prevents make from updating submodules after the source preflight.
@@ -77,7 +90,7 @@ def release_notes(version):
     return '\n'.join(entry).rstrip() + '\n' if entry else f'Release {version}\n'
 
 
-def build_release(output, version, jobs, allow_patch_version=False):
+def build_release(output, version, jobs, allow_patch_version=False, checkpoint_dir=None):
     validate_release_version(version, allow_patch_version)
     if jobs < 1:
         raise ValueError('--jobs must be positive')
@@ -90,23 +103,45 @@ def build_release(output, version, jobs, allow_patch_version=False):
         raise ValueError('Release output path must not contain spaces or shell metacharacters')
     commit = source_commit()
     compiler = toolchain_version()
+    checkpoints = None
+    if checkpoint_dir is not None:
+        root = checkpoint_root(checkpoint_dir, ROOT, output)
+        checkpoints = Checkpoints(root, {'kind': 'qmk', 'commit': commit, 'source_root': str(ROOT),
+                                         'compiler': compiler, 'tools': checkpoint_inputs()})
     for check in ('ci_ergohaven_release_scope.py', 'ci_vial_verify_uid.py'):
         subprocess.run([sys.executable, '-B', 'util/' + check], cwd=ROOT, check=True)
 
-    output.mkdir(parents=True, exist_ok=False)
-    build_dir = output / 'build'
-    build_dir.mkdir()
-    for keyboard, keymap in sorted(REQUIRED_RELEASE_TARGETS):
-        print(f'Building {keyboard}:{keymap}', flush=True)
-        build_firmware(keyboard, keymap, build_dir, jobs)
-    notes = release_notes(version)
-    if source_commit() != commit:
-        raise ValueError('Source changed during the release build')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.qmk-release-', dir=output.parent) as tmp:
+        staged = Path(tmp) / 'release'
+        build_dir = staged / 'build'
+        build_dir.mkdir(parents=True)
+        for keyboard, keymap in sorted(REQUIRED_RELEASE_TARGETS):
+            name = keyboard.replace('/', '_') + '_' + keymap + '.uf2'
+            resumed = checkpoints.load(name) if checkpoints else None
+            if resumed is not None:
+                print(f'Reusing {keyboard}:{keymap}', flush=True)
+                (build_dir / name).write_bytes(resumed[0])
+                continue
+            print(f'Building {keyboard}:{keymap}', flush=True)
+            raw = build_firmware(keyboard, keymap, build_dir, jobs)
+            if checkpoints:
+                image = raw.read_bytes()
+                validate_uf2(image, name)
+                if source_commit() != commit:
+                    raise ValueError('Source changed during the release build')
+                checkpoints.save(name, image)
 
-    manifest = prepare(build_dir, output / 'assets', version, commit, allow_patch_version)
-    manifest['arm_gcc_version'] = compiler
-    (output / 'release-notes.md').write_text(notes, encoding='utf-8')
-    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        notes = release_notes(version)
+        if source_commit() != commit:
+            raise ValueError('Source changed during the release build')
+        manifest = prepare(build_dir, staged / 'assets', version, commit, allow_patch_version)
+        manifest['arm_gcc_version'] = compiler
+        (staged / 'release-notes.md').write_text(notes, encoding='utf-8')
+        (staged / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        if os.path.lexists(output):
+            raise FileExistsError('Release output appeared while building: ' + str(output))
+        staged.rename(output)
     print(f'Staged {manifest["asset_count"]} local assets: {output / "assets"}')
     return manifest
 
@@ -117,9 +152,10 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--jobs', type=int, default=2, help='Parallel make jobs per target (default: 2)')
     parser.add_argument('--allow-patch-version', action='store_true')
+    parser.add_argument('--checkpoint-dir', type=Path, help='reuse verified targets in this separate directory')
     args = parser.parse_args()
     try:
-        build_release(args.output, args.version, args.jobs, args.allow_patch_version)
+        build_release(args.output, args.version, args.jobs, args.allow_patch_version, args.checkpoint_dir)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Release preparation stopped: {error}\n')
 

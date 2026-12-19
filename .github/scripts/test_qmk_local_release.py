@@ -93,6 +93,57 @@ class LocalRelease(unittest.TestCase):
         with patch.object(sys, 'path', [str(ROOT / 'util'), *sys.path]):
             return runpy.run_path(str(ROOT / 'util/build_ergohaven_release.py'))
 
+    def test_checkpoint_resumes_failed_target_and_reuses_for_new_output(self):
+        build = self.load_builder()['build_release']
+        attempted = []
+        tool = ['compiler-A']
+
+        def compile_one(keyboard, keymap, build_dir, jobs):
+            name = keyboard.replace('/', '_') + '_' + keymap + '.uf2'
+            attempted.append(name)
+            if len(attempted) == 2:
+                raise subprocess.CalledProcessError(2, ['make'])
+            raw = build_dir / name
+            raw.write_bytes(uf2(1))
+            return raw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output, checkpoints = root / 'release', root / 'checkpoints'
+            with patch.dict(build.__globals__, source_commit=lambda: SHA,
+                            toolchain_version=lambda: '15.2.0', build_firmware=compile_one,
+                            checkpoint_inputs=lambda: {'tool': tool[0]}):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    build(output, '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertFalse(output.exists())
+                first, failed = attempted
+                build(output, '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertEqual(attempted.count(first), 1)
+                self.assertEqual(attempted.count(failed), 2)
+                self.assertEqual(len(attempted), len(FILES) + 1)
+                build(root / 'copy', '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertEqual(len(attempted), len(FILES) + 1)
+                for name in FILES.values():
+                    self.assertEqual((output / 'assets' / name).read_bytes(),
+                                     (root / 'copy' / 'assets' / name).read_bytes())
+                entry = next(checkpoints.rglob(first + '.checkpoint'))
+                entry.write_bytes(entry.read_bytes()[:-1] + b'\0')
+                build(root / 'repaired', '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertEqual(attempted[-1], first)
+                self.assertEqual(len(attempted), len(FILES) + 2)
+                tool[0] = 'compiler-B'
+                build(root / 'changed', '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertCountEqual(attempted[-len(FILES):], FILES.keys())
+                self.assertEqual(len(attempted), 2 * len(FILES) + 2)
+
+                retry = root / 'retry-package'
+                with patch.dict(build.__globals__, prepare=Mock(side_effect=OSError('staging failed'))):
+                    with self.assertRaisesRegex(OSError, 'staging failed'):
+                        build(retry, '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertFalse(retry.exists())
+                build(retry, '1.0', 2, checkpoint_dir=checkpoints)
+                self.assertEqual(len(attempted), 2 * len(FILES) + 2)
+
     def test_source_preflight_handles_git_nul_terminated_ignored_files(self):
         source = self.load_builder()['source_commit']
         with patch('subprocess.check_output', side_effect=[SHA, '', 'util/__pycache__/example.pyc\0', '']):

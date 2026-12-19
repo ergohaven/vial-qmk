@@ -72,6 +72,8 @@ After the checksum passes, extract the archive with `tar --zstd`, put the extrac
    (cd /absolute/path/to/qmk-1.0/assets && sha256sum --check SHA256SUMS.txt)
    ```
 
+   To keep verified UF2s between runs, add `--checkpoint-dir /absolute/path/to/qmk-checkpoints` outside the checkout and the release output. After a build or packaging failure, rerun with the same arguments: only missing or damaged targets are built. For a second package from the same commit and toolchain, choose a new `--output` and keep the same checkpoint directory. The scope, UID and package checks still run. Use a fresh checkpoint directory after changing external toolchain components in place (for example, Python packages or GCC sysroot headers).
+
 3. Keep `manifest.json` as a local record of the source commit, compiler and asset hashes. Review `release-notes.md`. When publishing is authorized, create a draft GitHub release for the manifest's exact source commit and attach only the seven files in `assets/`: six UF2s and `SHA256SUMS.txt`. Verify the draft before publishing. The script does not create tags, contact GitHub or upload files.
 
 Run all checks and builds locally. The remaining check workflows are disabled on GitHub; no push, tag or pull request starts a build.
