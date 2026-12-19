@@ -115,3 +115,7 @@ SECTIONS
       __flash_binary_end = .;
    } > flash1
 }
+
+/* Optional per-board growth budget. Preserve the region and its addresses. */
+ASSERT(__flash_binary_end <= ORIGIN(flash1) + LENGTH(flash1) - (DEFINED(FLASH_APP_MIN_FREE) ? FLASH_APP_MIN_FREE : 0),
+       "RP2040 application flash headroom below configured minimum")
