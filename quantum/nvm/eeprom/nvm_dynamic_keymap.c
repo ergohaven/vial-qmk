@@ -274,6 +274,14 @@ void nvm_dynamic_keymap_update_buffer(uint32_t offset, uint32_t size, uint8_t *d
 #endif
 #endif
 
+#ifdef KEYBOARD_ergohaven_sm62
+    if (offset == 0 && size == dynamic_keymap_eeprom_size) {
+        // A whole-image handoff must reach wear leveling even on an identical
+        // retry after a flash error. The Vial checks above still apply.
+        eeprom_write_block(data, target, size);
+        return;
+    }
+#endif
     for (uint16_t i = 0; i < size; i++) {
         if (offset + i < dynamic_keymap_eeprom_size) {
             eeprom_update_byte(target, *source);

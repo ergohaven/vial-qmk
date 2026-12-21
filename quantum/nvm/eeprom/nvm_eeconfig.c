@@ -239,7 +239,13 @@ uint32_t nvm_eeconfig_update_kb_datablock(const void *data, uint32_t offset, uin
 
     void *ee_start = (void *)(uintptr_t)(EECONFIG_KB_DATABLOCK + offset);
     void *ee_end   = (void *)(uintptr_t)(EECONFIG_KB_DATABLOCK + MIN(EECONFIG_KB_DATA_SIZE, offset + length));
+#ifdef KEYBOARD_ergohaven_sm62
+    // The logical cache can already match after a failed flash operation.
+    // Enter wear leveling so it can repair the backing store before success.
+    eeprom_write_block(data, ee_start, ee_end - ee_start);
+#else
     eeprom_update_block(data, ee_start, ee_end - ee_start);
+#endif
     return ee_end - ee_start;
 }
 

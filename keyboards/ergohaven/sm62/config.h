@@ -61,19 +61,15 @@
 // Swap confirmation + failed-swap recovery (SM62_HOTPLUG_REDESIGN.md). Replaces
 // the old EH_DUAL_HOST_HOST_GUARD, which blocked the legit hot-plug case ("boot
 // with one PC, plug a second into the target half, then swap") on a stale boot
-// latch. Instead the demoted master now waits for proof that the target came up
-// as master: the target reboots with ksn=1 and, as the sole master, pulls the
-// keymap. If no pull arrives within the deadline (the target had no host and came
-// back as a slave), the master rolls its pref back -- with a reconcile flag so the
-// post-reboot master re-pushes it to the peer -- and re-takes master.
+// latch. The demoted master waits for the incoming master to confirm that the
+// keymap was written. Missing completion (no host or a failed sync) triggers a
+// rollback, and the recovered master re-syncs the restored preference.
 // sm62-only: phenom/phenom_mini do not define this and stay byte-identical.
 #define EH_SWAP_CONFIRM
-// Deadline for the new master's first keymap pull. Must exceed the target's
-// worst-case success path (reboot ~1-2 s + enumeration up to SPLIT_USB_TIMEOUT
-// 5 s + become-master + first pull ~0.5 s ~= 7.5 s) and stay below
-// SPLIT_WATCHDOG_TIMEOUT (10 s) so the explicit rollback wins over the raw
-// watchdog reset. See SM62_HOTPLUG_REDESIGN.md §4.4.
-#define EH_SWAP_CONFIRM_MS 8000u
+// The outgoing timeout includes the peer's reboot and USB enumeration. Keep it
+// below the split watchdog. The incoming timeout starts after enumeration.
+#define EH_SWAP_CONFIRM_MS 9000u
+#define EH_SWAP_PULL_MS 2000u
 
 // Single-PC dual-host boot race (RC0): the host-less half blocks in
 // split_pre_init for SPLIT_USB_TIMEOUT (split_util.c:68-76) before it can

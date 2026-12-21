@@ -13,6 +13,10 @@
 
 #include <stddef.h>
 
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+#    include "synchronization_util.h"
+#endif
+
 #include "action.h"     // clear_keyboard
 #include "bootloader.h" // mcu_reset
 #include "debug.h"
@@ -36,6 +40,11 @@
 #define EH_KEYMAP_HDR_LEN 6 // offset(4) + len(2)
 // transaction_rpc_exec() takes a uint8_t size, so the wire payload caps at 255.
 #define EH_KEYMAP_CHUNK (255 - EH_KEYMAP_HDR_LEN)
+#ifdef EH_SWAP_CONFIRM
+// The pull RPC also accepts a one-byte completion report (a chunk request
+// always has a six-byte header). Its reply acknowledges receipt, not a write.
+#    define EH_PULL_APPLIED 0xA5u
+#endif
 
 static bool     swap_pending;
 static bool     reset_pending;
@@ -49,11 +58,10 @@ static uint32_t resolve_start;
 // Swap confirmation + failed-swap recovery (SM62_HOTPLUG_REDESIGN.md §4.2-4.3).
 // Replaces the old EH_DUAL_HOST_HOST_GUARD boot latch, which blocked the legit
 // "booted with one PC, hot-plug a second into the target half" case. Now the
-// demoted master waits for proof the target came up as master: the target
-// reboots with ksn=1 and, as the sole master, pulls the keymap (only a master
-// pulls). No pull within the deadline => the target had no host => roll the pref
-// back (with a reconcile flag) and re-take master on the next boot.
-static volatile bool eh_swap_confirm_recv; // set by dual_host_keymap_pull_rpc
+// demoted master waits for an explicit completion message from the new master.
+// A read request is not proof: the transfer or flash write can still fail.
+static bool          eh_swap_confirm_recv; // protected by the split mutex
+static bool          eh_confirm_expired;   // reject late reports after rollback starts
 static bool          eh_awaiting_confirm;  // demoted master awaits the proof
 static uint32_t      eh_confirm_start;     // deadline anchor (timer_read32)
 static uint8_t       eh_swap_old_pref;     // pref to restore if the swap fails
@@ -116,22 +124,21 @@ static uint8_t eh_dual_host_pref_read_sm62(void) {
     return rec.pref == EH_DUAL_HOST_PREF_RIGHT ? EH_DUAL_HOST_PREF_RIGHT : EH_DUAL_HOST_PREF_LEFT;
 }
 
-static void eh_dual_host_pref_write_sm62(uint8_t pref) {
-    eh_pref_record_t rec;
-    rec.marker             = EH_SM62_PREF_MARKER;
-    rec.version            = EH_SM62_PREF_VERSION;
-    rec.pref               = pref;
-    rec.keymap_sync_needed = 1; // any preference change implies a fresh keymap sync
-    rec.reserved[0]        = 0;
-    rec.reserved[1]        = 0;
-    rec.crc = eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc));
-    // sm62 gates flash erase/program behind sm62_flash_begin/end (flash_guard).
-    // This runs from the main loop (perform_swap / the slave apply path), never
-    // the RPC worker, so taking admission here is legal.
-    if (sm62_flash_begin()) {
-        eeconfig_update_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
-        sm62_flash_end();
-    }
+static bool eh_dual_host_pref_store_sm62(eh_pref_record_t *rec) {
+    rec->crc = eh_pref_crc16(rec, offsetof(eh_pref_record_t, crc));
+    if (!sm62_flash_begin()) return false;
+    eeconfig_update_kb_datablock(rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(*rec));
+    return sm62_flash_end();
+}
+
+static bool eh_dual_host_pref_write_sm62(uint8_t pref, bool pull_needed) {
+    eh_pref_record_t rec = {
+        .marker = EH_SM62_PREF_MARKER,
+        .version = EH_SM62_PREF_VERSION,
+        .pref = pref,
+        .keymap_sync_needed = pull_needed,
+    };
+    return eh_dual_host_pref_store_sm62(&rec);
 }
 
 // Read the record's keymap_sync_needed flag without touching pref. A blank or
@@ -146,17 +153,13 @@ static uint8_t eh_dual_host_pref_read_ksn_sm62(void) {
 
 // Clear keymap_sync_needed after a successful pull, preserving pref/marker/version.
 // Main-loop only (takes flash admission), same contract as pref_write_sm62.
-static void eh_dual_host_pref_clear_ksn_sm62(void) {
+static bool eh_dual_host_pref_clear_ksn_sm62(void) {
     eh_pref_record_t rec;
     eeconfig_read_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
-    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) return;
-    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) return;
+    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) return false;
+    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) return false;
     rec.keymap_sync_needed = 0;
-    rec.crc = eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc));
-    if (sm62_flash_begin()) {
-        eeconfig_update_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
-        sm62_flash_end();
-    }
+    return eh_dual_host_pref_store_sm62(&rec);
 }
 
 // Rollback write for a failed swap (SM62_HOTPLUG_REDESIGN.md §4.3): restore the
@@ -165,19 +168,14 @@ static void eh_dual_host_pref_clear_ksn_sm62(void) {
 // post-reboot master re-pushes the pref to the peer. A local-only rollback would
 // leave the peer holding the failed swap's pref -> a both-preferred deadlock that
 // resolve_role cannot break (critic B3).
-static void eh_dual_host_pref_write_rollback_sm62(uint8_t pref) {
-    eh_pref_record_t rec;
-    rec.marker             = EH_SM62_PREF_MARKER;
-    rec.version            = EH_SM62_PREF_VERSION;
-    rec.pref               = pref;
-    rec.keymap_sync_needed = 0; // do NOT pull after re-boot; this keymap is current
-    rec.reserved[0]        = 1; // reconcile: peer still holds the failed swap's pref
-    rec.reserved[1]        = 0;
-    rec.crc = eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc));
-    if (sm62_flash_begin()) {
-        eeconfig_update_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
-        sm62_flash_end();
-    }
+static bool eh_dual_host_pref_write_rollback_sm62(uint8_t pref) {
+    eh_pref_record_t rec = {
+        .marker = EH_SM62_PREF_MARKER,
+        .version = EH_SM62_PREF_VERSION,
+        .pref = pref,
+        .reserved = {1, 0}, // peer may still hold the failed swap's preference
+    };
+    return eh_dual_host_pref_store_sm62(&rec);
 }
 
 // Read the reconcile flag (reserved[0]) without touching pref. Blank/CRC-bad -> 0.
@@ -191,17 +189,13 @@ static uint8_t eh_dual_host_pref_read_reconcile_sm62(void) {
 
 // Clear the reconcile flag once the peer acked the pref re-push, preserving
 // pref/ksn. Main-loop only (takes flash admission), same contract as clear_ksn.
-static void eh_dual_host_pref_clear_reconcile_sm62(void) {
+static bool eh_dual_host_pref_clear_reconcile_sm62(void) {
     eh_pref_record_t rec;
     eeconfig_read_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
-    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) return;
-    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) return;
+    if (rec.marker != EH_SM62_PREF_MARKER || rec.version != EH_SM62_PREF_VERSION) return false;
+    if (rec.crc != eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc))) return false;
     rec.reserved[0] = 0;
-    rec.crc = eh_pref_crc16(&rec, offsetof(eh_pref_record_t, crc));
-    if (sm62_flash_begin()) {
-        eeconfig_update_kb_datablock(&rec, KB_SETTINGS_LED_COLORS_OFFSET, sizeof(rec));
-        sm62_flash_end();
-    }
+    return eh_dual_host_pref_store_sm62(&rec);
 }
 #endif // EH_DUAL_HOST_PREF_SM62
 
@@ -213,19 +207,16 @@ static uint8_t eh_dual_host_pref_read(void) {
 #endif
 }
 
+#ifndef EH_DUAL_HOST_PREF_SM62
 static void eh_dual_host_pref_write(uint8_t pref) {
-#ifdef EH_DUAL_HOST_PREF_SM62
-    eh_dual_host_pref_write_sm62(pref);
-#else
     uint32_t raw = via_get_layout_options();
     raw &= ~EH_DUAL_HOST_PREF_MASK;
     if (pref == EH_DUAL_HOST_PREF_RIGHT) {
         raw |= EH_DUAL_HOST_PREF_MASK;
     }
-    // Persists to NVM and updates the runtime copy (via_set_layout_options_kb).
     via_set_layout_options(raw);
-#endif
 }
+#endif
 
 static void eh_dual_host_become_slave(void) {
     dprintln("EH dual-host: yielding master role (not the preferred side)");
@@ -246,7 +237,7 @@ static void eh_dual_host_become_slave(void) {
     // re-latches it every scan, so without this the 10 s backstop watchdog would
     // read "master alive" forever. sm62 swap-confirm only -- phenom/phenom_mini
     // keep the old behavior and stay byte-identical. The swap-confirm signal is
-    // the keymap pull, not this flag; this only keeps the backstop honest.
+    // the keymap completion report, not this flag; this only keeps the backstop honest.
     split_shmem->watchdog_pinged = false;
 #endif
 #endif
@@ -339,6 +330,25 @@ static bool eh_dual_host_push_keymap(void) {
 }
 #endif // !EH_DUAL_HOST_KEYMAP_PULL
 
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+static bool eh_local_restore_pending;
+
+// Stage a preference once, then poll for the actual flash result. The second
+// byte of a stage request says whether this half must pull after its reboot.
+// A one-byte request checks the status of the matching staged preference.
+static bool eh_dual_host_sync_pref(uint8_t pref, bool pull_needed) {
+    uint8_t req[] = {pref, pull_needed};
+    uint8_t ack = 0;
+    if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(req), req, 1, &ack) || ack != 1) return false;
+    for (uint8_t attempt = 0; attempt < 4; attempt++) {
+        wait_ms(50);
+        ack = 0;
+        if (transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, 1, req, 1, &ack) && ack == 1) return true;
+    }
+    return false;
+}
+#endif
+
 static void eh_dual_host_perform_swap(void) {
     dprintln("EH dual-host: swap requested");
 
@@ -377,9 +387,8 @@ static void eh_dual_host_perform_swap(void) {
 #endif
 
     // 3. Commit the preference: write it locally, then push it to the peer.
-    //    This is the commit point — everything after is best-effort.
+    #ifndef EH_DUAL_HOST_KEYMAP_PULL
     eh_dual_host_pref_write(new_pref);
-#ifndef EH_DUAL_HOST_KEYMAP_PULL
     // phenom: the pref rides in the VIA layout-options word; the peer's
     // housekeeping handler writes it straight to EEPROM (no flash_guard there).
     uint32_t raw = via_get_layout_options();
@@ -395,24 +404,11 @@ static void eh_dual_host_perform_swap(void) {
         return;
     }
 #else
-    // sm62: the pref lives in the LED_COLORS record (no free VIA layout-options
-    // bit) and the peer's flash_guard forbids an NVM write from its RPC worker,
-    // so push the pref byte. The peer stages it and its main loop commits
-    // {pref, ksn=1} to flash BEFORE it acks the reset, so a reboot can never
-    // precede the commit.
-    uint8_t pref_byte = new_pref;
-    uint8_t ack = 0;
-    if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(pref_byte), &pref_byte, 1, &ack) || ack != 1) {
-        dprintln("EH dual-host: swap aborted, peer refused the pref sync");
-        eh_dual_host_pref_write(old_pref); // roll back locally
-        // A refused swap changed no role, so this half's keymap is still in sync.
-        // pref_write() above re-set ksn=1; clear it so the NEXT boot does not read
-        // "pull due" and fetch a (possibly stale) keymap from the peer, clobbering
-        // the live master's current map.
-        eh_dual_host_pref_clear_ksn_sm62();
-        uint8_t rb_byte = old_pref;        // best-effort re-push the OLD pref
-        uint8_t rb_ack = 0;
-        (void)transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(rb_byte), &rb_byte, 1, &rb_ack);
+    // The local keymap is authoritative and must never be pulled on rollback.
+    if (!eh_dual_host_pref_write_sm62(new_pref, false) || !eh_dual_host_sync_pref(new_pref, true)) {
+        dprintln("EH dual-host: swap aborted, preference not committed on both halves");
+        eh_local_restore_pending = true;
+        eh_swap_old_pref = old_pref;
         return;
     }
 #endif
@@ -437,22 +433,21 @@ static void eh_dual_host_perform_swap(void) {
         }
     }
 
-    if (peer_reset_acked) {
-        // Hot demote. On RP2040 full-duplex the vendor PIO state machine is
-        // identical for master and slave and already sits in the target state for
-        // a runtime switch (serial_vendor / soft_serial_target_thread_start), so
-        // this is a thread hand-off, not a hardware re-init. The peer reboots into
-        // master and reconnects to us over the split link.
 #ifdef EH_SWAP_CONFIRM
-        // Arm swap confirmation BEFORE demoting: the new master reboots with ksn=1
-        // and pulls its keymap as the sole master -- that first pull is the proof
-        // the swap landed. If it never arrives within the deadline the target had
-        // no host, and eh_dual_host_confirm_task() rolls this half back.
-        eh_swap_old_pref     = old_pref;
-        eh_swap_confirm_recv = false;
-        eh_confirm_start     = timer_read32();
-        eh_awaiting_confirm  = true;
-#endif
+    if (!peer_reset_acked) {
+        dprintln("EH dual-host: reset reply lost; waiting for handoff or rollback");
+    }
+    // The peer may have reset even if its reply was lost. Arm the rollback
+    // before demoting; only a committed keymap cancels it.
+    eh_swap_old_pref     = old_pref;
+    eh_swap_confirm_recv = false;
+    eh_confirm_expired   = false;
+    eh_confirm_start     = timer_read32();
+    eh_awaiting_confirm  = true;
+    eh_dual_host_become_slave();
+#else
+    if (peer_reset_acked) {
+        // Hot demote: the peer reboots into master and reconnects to us.
         eh_dual_host_become_slave();
     } else {
         // The peer will not reset, so demoting now would strand both halves as
@@ -463,6 +458,7 @@ static void eh_dual_host_perform_swap(void) {
         wait_ms(100);
         mcu_reset();
     }
+#endif
 }
 
 #ifdef EH_DUAL_HOST_KEYMAP_PULL
@@ -491,14 +487,47 @@ static bool     eh_pull_aborted; // 1 = gave up; #44 auto-reverses
 static uint32_t eh_pull_next;    // next offset to fetch (transfer_start() == 0)
 static uint32_t eh_pull_end;     // inclusive last offset
 static uint8_t  eh_pull_retry;
+static uint32_t eh_pull_started;
+#ifdef EH_SWAP_CONFIRM
+static bool     eh_pull_committed;
+#endif
+
+static bool eh_dual_host_apply_keymap(void) {
+    if (!sm62_flash_begin()) return false;
+    nvm_dynamic_keymap_update_buffer(0, EH_PULL_IMAGE_SIZE, eh_pull_image);
+    // Cover the nested EEPROM operations with one admission. Only a successful
+    // write may clear the pending flag; report completion after both commits.
+    bool ok = sm62_flash_end();
+    return ok && eh_dual_host_pref_clear_ksn_sm62();
+}
 
 static void eh_dual_host_pull_task(void) {
-    if (eh_pull_aborted || !is_keyboard_master() || !is_transport_connected()) return;
+    if (eh_pull_aborted || !is_keyboard_master()) return;
     if (!eh_pull_checked) { // read the record once per boot, not every tick
         eh_pull_checked = true;
         eh_pull_wanted  = eh_dual_host_pref_read_ksn_sm62() != 0;
+        eh_pull_started = timer_read32();
     }
     if (!eh_pull_wanted) return; // no sync due (or this boot's pull already finished)
+#ifdef EH_SWAP_CONFIRM
+    if (eh_pull_committed && timer_elapsed32(eh_pull_started) < EH_SWAP_PULL_MS) {
+        // Retry lost responses without rewriting flash. Even if the reply is
+        // lost, delivery of the report itself is enough for the old master.
+        uint8_t applied = EH_PULL_APPLIED, ack = 0;
+        if (is_transport_connected() && transaction_rpc_exec(RPC_DUAL_HOST_KEYMAP_PULL, 1, &applied, 1, &ack) && ack == applied) {
+            eh_pull_wanted = false;
+        }
+        return;
+    }
+    if (timer_elapsed32(eh_pull_started) >= EH_SWAP_PULL_MS) {
+        // A live but unsynced incoming half must yield, too. Otherwise it and
+        // the rebooted old master can BOTH consider themselves preferred.
+        eh_pull_aborted = true;
+        eh_dual_host_become_slave();
+        return;
+    }
+#endif
+    if (!is_transport_connected()) return;
     if (!eh_pull_active) {
         eh_pull_active = true;
         eh_pull_next   = nvm_dynamic_keymap_transfer_start(); // 0
@@ -513,59 +542,47 @@ static void eh_dual_host_pull_task(void) {
         req[2] = (uint8_t)(eh_pull_next >> 16); req[3] = (uint8_t)(eh_pull_next >> 24);
         req[4] = (uint8_t)len;                  req[5] = (uint8_t)(len >> 8);
         if (!transaction_rpc_exec(RPC_DUAL_HOST_KEYMAP_PULL, EH_KEYMAP_HDR_LEN, req, (uint8_t)(len + 2), eh_pull_resp)) {
-            if (--eh_pull_retry == 0) { eh_pull_aborted = true; eh_pull_active = false; }
+            if (--eh_pull_retry == 0) { eh_pull_active = false; return; }
             continue;
         }
         uint16_t want = (uint16_t)eh_pull_resp[len] | ((uint16_t)eh_pull_resp[len + 1] << 8);
         if (want != eh_pref_crc16(eh_pull_resp, (uint8_t)len)) {
-            if (--eh_pull_retry == 0) { eh_pull_aborted = true; eh_pull_active = false; }
+            if (--eh_pull_retry == 0) { eh_pull_active = false; return; }
             continue;
         }
         for (uint16_t i = 0; i < len; i++) eh_pull_image[eh_pull_next + i] = eh_pull_resp[i];
         eh_pull_next += len;
         eh_pull_retry = EH_PULL_MAX_RETRY;
     }
-    if (eh_pull_next > eh_pull_end) { // whole image staged, every chunk CRC-ok
-        nvm_dynamic_keymap_update_buffer(0, EH_PULL_IMAGE_SIZE, eh_pull_image);
-        eh_dual_host_pref_clear_ksn_sm62();
-        eh_pull_active = false;
-        eh_pull_wanted = false; // done for this boot
-        eh_pull_next   = 0;
+    if (eh_pull_next > eh_pull_end && eh_dual_host_apply_keymap()) {
+#ifdef EH_SWAP_CONFIRM
+        eh_pull_committed = true;
+#else
+        eh_pull_wanted = false;
+#endif
     }
 }
 #endif // EH_DUAL_HOST_KEYMAP_PULL
 
 #ifdef EH_SWAP_CONFIRM
-/*
- * Swap confirmation + failed-swap recovery (SM62_HOTPLUG_REDESIGN.md §4.2-4.3).
- *
- * After demoting for a swap this half waits for proof the target came up as
- * master: the target reboots with ksn=1 and, as the sole master, pulls the
- * keymap from us -- dual_host_keymap_pull_rpc latches eh_swap_confirm_recv on
- * the first request. A target with no host comes back as a slave and never
- * pulls, so the deadline expiring means the swap failed: roll the pref back
- * (with a reconcile flag) and re-take master on the next boot.
- */
-static void eh_dual_host_rollback_recover(void) {
-    // Persist {pref=old, ksn=0, reconcile=1}, then reboot to re-take master.
-    // After the reboot this half is the preferred master (pref points at it), so
-    // resolve_role can no longer demote it -- the clean, cycle-free return.
-    eh_dual_host_pref_write_rollback_sm62(eh_swap_old_pref);
-    mcu_reset();
-}
-
+// Only a completion report from the incoming master disarms rollback.
 static void eh_dual_host_confirm_task(void) {
+    split_shared_memory_lock();
+    bool confirmed = eh_swap_confirm_recv;
+    eh_swap_confirm_recv = false;
+    if (eh_awaiting_confirm && !confirmed && timer_elapsed32(eh_confirm_start) > EH_SWAP_CONFIRM_MS) {
+        eh_confirm_expired = true;
+    }
+    bool expired = eh_confirm_expired;
+    split_shared_memory_unlock();
     if (!eh_awaiting_confirm) return;
-    if (eh_swap_confirm_recv) {
-        // Proof: the target rebooted as master and is pulling its keymap. Done.
-        eh_swap_confirm_recv = false;
-        eh_awaiting_confirm  = false;
+    if (confirmed) {
+        eh_awaiting_confirm = false;
         return;
     }
-    if (timer_elapsed32(eh_confirm_start) > EH_SWAP_CONFIRM_MS) {
-        // No proof within the deadline -> target had no host. Roll back + re-take.
+    if (expired && eh_dual_host_pref_write_rollback_sm62(eh_swap_old_pref)) {
         eh_awaiting_confirm = false;
-        eh_dual_host_rollback_recover();
+        mcu_reset();
     }
 }
 
@@ -574,28 +591,24 @@ static void eh_dual_host_confirm_task(void) {
 // the transport being up: the peer is a slave here, so the push reaches it even
 // when it has no host. The reconcile flag clears only on a peer ack.
 static void eh_dual_host_reconcile_task(void) {
-    static bool     checked;   // read the record once per boot
-    static bool     pending;   // reconcile needed this boot
-    static uint32_t last_try;  // retry throttle
-    if (!checked) {
-        checked  = true;
-        pending  = eh_dual_host_pref_read_reconcile_sm62() != 0;
-        last_try = timer_read32();
-    }
-    if (!pending || !is_keyboard_master() || !is_transport_connected()) return;
-    if (timer_elapsed32(last_try) < 500u) return; // do not spam the RPC every tick
+    static uint32_t last_try;
+    if (!is_keyboard_master() || !is_transport_connected()) return;
+    if (timer_elapsed32(last_try) < 500u) return;
     last_try = timer_read32();
-    uint8_t pref = eh_dual_host_pref_read();
-    uint8_t ack  = 0;
-    if (transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(pref), &pref, 1, &ack) && ack == 1) {
-        eh_dual_host_pref_clear_reconcile_sm62();
-        pending = false;
+    if (!eh_dual_host_pref_read_reconcile_sm62()) return;
+    if (eh_dual_host_sync_pref(eh_dual_host_pref_read(), false)) {
+        (void)eh_dual_host_pref_clear_reconcile_sm62();
     }
-    // No ack: keep the flag, retry on a later tick (transport gating prevents spam).
 }
 #endif // EH_SWAP_CONFIRM
 
 void eh_dual_host_task(void) {
+#ifdef EH_SWAP_CONFIRM
+    if (eh_local_restore_pending) {
+        eh_local_restore_pending = !eh_dual_host_pref_write_rollback_sm62(eh_swap_old_pref);
+        return;
+    }
+#endif
     if (swap_pending) {
         swap_pending = false;
         eh_dual_host_perform_swap();
@@ -658,11 +671,16 @@ static void dual_host_keymap_write_rpc(uint8_t in_len, const void *in_data, uint
 // CRC check fails rather than applying a partial or wrong-region chunk.
 static void dual_host_keymap_pull_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
 #ifdef EH_SWAP_CONFIRM
-    // A pull request can only be sent by a master (the pull task is gated on
-    // is_keyboard_master), so the first pull after a swap is proof the target
-    // rebooted as master and is alive. Latch it; eh_dual_host_confirm_task()
-    // consumes it. A host-less target comes back as a slave and never pulls.
-    eh_swap_confirm_recv = true;
+    if (in_len == 1 && out_len == 1 && in_data != NULL && out_data != NULL &&
+        *(const uint8_t *)in_data == EH_PULL_APPLIED) {
+        // The serial worker already owns the split mutex. Never write NVM here.
+        *(uint8_t *)out_data = 0;
+        if (!eh_confirm_expired) {
+            eh_swap_confirm_recv = true;
+            *(uint8_t *)out_data = EH_PULL_APPLIED;
+        }
+        return;
+    }
 #endif
     if (in_len >= EH_KEYMAP_HDR_LEN && in_data != NULL && out_data != NULL) {
         const uint8_t *in = (const uint8_t *)in_data;
@@ -693,29 +711,46 @@ static void dual_host_keymap_pull_rpc(uint8_t in_len, const void *in_data, uint8
  * leave both halves pointing at the old master and deadlock the next boot.
  * Mirrors the app-layout stage-in-worker / apply-in-main-loop split.
  */
-static uint8_t eh_cfg_staged_pref; // preferred-master byte handed over by the worker
-static bool    eh_cfg_staged;      // 1 = staged, main loop must commit it
-static bool    eh_cfg_applied;     // 1 = committed to flash, reset may proceed
+static uint8_t eh_cfg_staged_pref;
+static bool    eh_cfg_staged_pull;
+static bool    eh_cfg_staged;
+static bool    eh_cfg_applied;
+static uint32_t eh_cfg_generation;
 
 static void dual_host_config_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
-    uint8_t ack = 0;
-    if (in_len == 1 && in_data != NULL && out_len >= 1 && out_data != NULL) {
-        eh_cfg_staged_pref = ((const uint8_t *)in_data)[0];
-        eh_cfg_staged      = true;
-        eh_cfg_applied     = false; // a fresh record supersedes any earlier commit
-        ack                = 1;
+    if (out_len != 1 || out_data == NULL) return;
+    uint8_t *ack = out_data;
+    *ack = 0;
+    if (in_data == NULL) return;
+    const uint8_t *in = in_data;
+    // These callbacks run under the split shared-memory mutex and cannot be
+    // allowed to replace a preference whose reset has already been accepted.
+    if (in_len == 2 && in[0] <= EH_DUAL_HOST_PREF_RIGHT && in[1] <= 1 && !reset_pending) {
+        eh_cfg_staged_pref = in[0];
+        eh_cfg_staged_pull = in[1] != 0;
+        eh_cfg_staged = true;
+        eh_cfg_applied = false;
+        eh_cfg_generation++;
+        *ack = 1; // staged only
+    } else if (in_len == 1 && in[0] == eh_cfg_staged_pref && eh_cfg_applied) {
+        *ack = 1; // actually committed
     }
-    if (out_len >= 1 && out_data != NULL) ((uint8_t *)out_data)[0] = ack;
 }
 
-// Main-loop commit (flash admission is legal here, NOT in the worker). Writes
-// {pref=staged, ksn=1} so the post-reboot master pulls a fresh keymap (see §5).
 static void eh_dual_host_cfg_apply_staged(void) {
-    if (!eh_cfg_staged) return;
+    split_shared_memory_lock();
+    bool staged = eh_cfg_staged;
     uint8_t pref = eh_cfg_staged_pref;
+    bool pull = eh_cfg_staged_pull;
+    uint32_t generation = eh_cfg_generation;
     eh_cfg_staged = false;
-    eh_dual_host_pref_write(pref);
-    eh_cfg_applied = true;
+    split_shared_memory_unlock();
+    if (!staged) return;
+
+    bool saved = eh_dual_host_pref_write_sm62(pref, pull);
+    split_shared_memory_lock();
+    if (generation == eh_cfg_generation) eh_cfg_applied = saved;
+    split_shared_memory_unlock();
 }
 #endif // EH_DUAL_HOST_KEYMAP_PULL
 
@@ -725,7 +760,7 @@ static void dual_host_reset_rpc(uint8_t in_len, const void *in_data, uint8_t out
     // committed to flash (main loop). ack=0 makes the master retry until then;
     // without this gate a reboot could precede the write and the next boot would
     // resolve back to the old master.
-    if (!eh_cfg_applied) {
+    if (!eh_cfg_applied || !eh_cfg_staged_pull) {
         if (out_len >= 1 && out_data != NULL) ((uint8_t *)out_data)[0] = 0;
         return;
     }
@@ -788,14 +823,21 @@ void matrix_slave_scan_user(void) {
     // routes slaves to matrix_slave_scan_kb here (NOT to matrix_scan_kb), so
     // eh_dual_host_task() -- and the swap-confirmation logic in it -- would never
     // run on us again. Poll the confirmation deadline on this slave hook: proof
-    // (the new master's first keymap pull, latched in dual_host_keymap_pull_rpc)
+    // (the new master's completion report, latched in dual_host_keymap_pull_rpc)
     // cancels the rollback; expiry (the target had no host) rolls the pref back
     // and re-takes master. Must run on the slave, hence here and not in
     // eh_dual_host_task (which is master-only).
     eh_dual_host_confirm_task();
 #endif
     // Runs on the slave every matrix scan: honour a deferred reset commit.
-    if (reset_pending && timer_elapsed32(reset_pending_since) > 100) {
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+    split_shared_memory_lock();
+#endif
+    bool reset_due = reset_pending && timer_elapsed32(reset_pending_since) > 100;
+#ifdef EH_DUAL_HOST_KEYMAP_PULL
+    split_shared_memory_unlock();
+#endif
+    if (reset_due) {
         mcu_reset();
     }
 }
