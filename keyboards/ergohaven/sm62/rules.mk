@@ -39,6 +39,7 @@ SRC += keyboards/ergohaven/src/eh_ruen.c
 SRC += keyboards/ergohaven/hid.c
 SRC += keyboards/ergohaven/src/eh_pointing.c
 SRC += keyboards/ergohaven/src/eh_settings.c
+SRC += keyboards/ergohaven/src/eh_dual_host.c
 SRC += keyboards/ergohaven/src/display/eh_display.c
 SRC += keyboards/ergohaven/src/display/lvgl_helpers.c
 SRC += keyboards/ergohaven/src/display/eh_keycode_str.c
