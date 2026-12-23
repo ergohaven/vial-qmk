@@ -594,8 +594,15 @@ bool special_keycode_str(char *buf, uint16_t keycode) {
             sprintf(buf, "Mode\nUsr3");
             return true;
 #endif
+#ifdef EH_DUAL_HOST_ENABLE
+        case EH_SWAP_MASTER: // reuses the EH_RSRV5 slot
+            sprintf(buf, "Swap\nHost");
+            return true;
+#else
+        case EH_RSRV5:
+#endif
         case EH_RSRV1:
-        case EH_RSRV5 ... EH_RSRV7:
+        case EH_RSRV6 ... EH_RSRV7:
             sprintf(buf, "Rsrv");
             return true;
 
