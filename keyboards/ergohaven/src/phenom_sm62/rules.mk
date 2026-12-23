@@ -1,0 +1,25 @@
+# All Phenom models run the same LVGL scenes on the keyboard process stack.
+# Keep the 1 KiB exception stacks and RP2040 scratch/boot areas separate.
+USE_PROCESS_STACKSIZE ?= 0xA80
+# Reuse SM62 scenes and its guarded post-flush keyboard task, on Phenom's bus.
+SRC += keyboards/ergohaven/sm62/display_input.c
+SPI_DRIVER_REQUIRED = yes
+PHENOM_SRC := keyboards/ergohaven/src
+SRC += $(addprefix $(PHENOM_SRC)/,phenom_module_storage.c phenom_module_flash.c phenom_module.c phenom_lcd.c phenom_lcd_platform.c phenom_lcd_runtime.c phenom_lcd_diagnostics.c phenom_sm62/bridge.c)
+LDFLAGS += -Wl,-T,$(PHENOM_SRC)/phenom_module_storage_bounds.ld
+OPT_DEFS += -DPHENOM_LCD_SM62_ENABLE -DPHENOM_LCD_SM62_MODES -DPHENOM_LCD_SM62_INPUT_SERVICE -DPHENOM_LCD_QP_REFRESH
+# Use the core's sole user dispatch, as on SM62. Each hook can send one band.
+OPT_DEFS += -DSM62_SINGLE_USER_HOUSEKEEPING
+
+OPT_DEFS += -DLV_CONF_PATH=../../../keyboards/ergohaven/src/phenom_sm62/lv_conf.h
+COMMON_VPATH += lib/lvgl
+SRC += $(wildcard lib/lvgl/src/core/*.c lib/lvgl/src/draw/*.c lib/lvgl/src/draw/sw/*.c lib/lvgl/src/font/*.c lib/lvgl/src/misc/*.c lib/lvgl/src/hal/*.c lib/lvgl/src/widgets/*.c)
+SRC += lib/lvgl/src/extra/lv_extra.c lib/lvgl/src/extra/layouts/flex/lv_flex.c
+SRC += keyboards/ergohaven/sm62/screen_clock.c
+SRC += $(addprefix keyboards/ergohaven/macropad/,sm62_starfield.c sm62_font_unbounded_16.c sm62_font_unbounded_48.c sm62_font_zen_medium_16.c sm62_font_zen_medium_20.c sm62_font_zen_regular_20.c)
+
+SRC += $(addprefix $(PHENOM_SRC)/phenom_sm62/,player.c layout.c geometry.c qmk_input.c)
+SRC += keyboards/ergohaven/sm62/screen_orbit_exact.c
+SRC += keyboards/ergohaven/sm62/player_fonts.c
+SRC += $(addprefix $(PHENOM_SRC)/display/,space_mission_anim.c eh_keycode_str.c fonts/eh_font_iosevka_18.c)
+SRC += $(addprefix keyboards/ergohaven/macropad/,sm62_layer_04.c sm62_font_zen_medium_17.c sm62_font_zen_medium_28.c sm62_font_zen_regular_24.c sm62_font_zen_bold_24.c)

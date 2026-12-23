@@ -3,6 +3,9 @@
 #include <string.h>
 #include "via.h"
 #include "raw_hid.h"
+#ifdef PHENOM_LCD_ENABLE
+#    include "src/phenom_lcd_diagnostics.h"
+#endif
 #include "ergohaven_rgb.h"
 #ifdef EH_SM62_SPLIT_RUNTIME_ENABLE
 #    include <stddef.h>
@@ -766,7 +769,7 @@ bool is_hid_time_active(void) {
     if (host_status_seen) return host_online && timer_elapsed32(host_status_time) < 5000;
     return timer_elapsed32(time_sync_time) < 61000;
 }
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_ENABLE)
 /* Layout has its own freshness: time/media traffic is not language sync.
  * A separate received flag also accepts a genuine report at timer tick zero. */
 static uint32_t hid_layout_sync_time;
@@ -776,6 +779,8 @@ bool is_hid_layout_valid(void) {
     return hid_layout_received && timer_elapsed32(hid_layout_sync_time) < 15U * 1000U;
 }
 
+#endif
+#if defined(KEYBOARD_ergohaven_sm62)
 static bool     sm62_timeout_cleared = true;
 #if defined(SM62_DEFER_HID_RELAY)
 static void sm62_hid_relay_task(void);
@@ -786,6 +791,15 @@ static void sm62_hid_relay_task(void);
 bool is_hid_active(void) {
     return (hid_sync_time != 0) && timer_elapsed32(hid_sync_time) < 61 * 1000;
 }
+#ifdef PHENOM_LCD_SM62_MODES
+static bool media_received;
+static uint32_t media_sync_time;
+bool is_hid_media_active(void) {
+    if (host_status_seen && (!host_online || timer_elapsed32(host_status_time) >= 5000U)) return false;
+    return media_received && timer_elapsed32(media_sync_time) < 15U * 1000U &&
+           (hid_data.media_title[0] || hid_data.media_artist[0] || hid_data.media_progress_valid);
+}
+#endif
 
 bool is_hid_volume_active(void) {
     if (!volume_received) return false;
@@ -850,8 +864,8 @@ typedef enum {
     _POINTING = 10,
 } relay_data_type;
 
-#if defined(KEYBOARD_ergohaven_sm62)
-/* SM62 title assembly is atomic: never expose a partial UTF-8 sequence or
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_SM62_ENABLE)
+/* Title assembly is atomic: never expose a partial UTF-8 sequence or
  * replace the displayed title until all bytes arrive. Offset zero starts a
  * replacement. Exact duplicate chunks are harmless after a transport retry. */
 static char sm62_title_staging[256];
@@ -908,6 +922,15 @@ bool process_raw_hid_data(uint8_t *data, uint8_t length) {
                 host_status_seen = true;
                 host_online = data[1] != 0;
                 if (!host_online) volume_received = false;
+#ifdef PHENOM_LCD_SM62_MODES
+                if (!host_online) {
+                    media_received = false;
+                    memset(hid_data.media_title, 0, sizeof(hid_data.media_title));
+                    memset(hid_data.media_artist, 0, sizeof(hid_data.media_artist));
+                    hid_data.media_progress_valid = false;
+                    sm62_title_total = sm62_title_received = 0;
+                }
+#endif
                 host_status_time = timer_read32();
                 new_hid_data = true;
             }
@@ -947,7 +970,7 @@ bool process_raw_hid_data(uint8_t *data, uint8_t length) {
             new_hid_data            = true;
             break;
 
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_ENABLE)
         case _LAYOUT:
             // Explicit companion shutdown. Other invalid values remain ignored.
             if (length >= 2 && data[1] == 255U) {
@@ -978,7 +1001,7 @@ bool process_raw_hid_data(uint8_t *data, uint8_t length) {
             break;
 
         case _MEDIA_TITLE:
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_SM62_ENABLE)
             sm62_title_total = sm62_title_received = 0;
             {
                 uint8_t bytes = MIN(MIN(30, data[1]), length - 2);
@@ -992,7 +1015,7 @@ bool process_raw_hid_data(uint8_t *data, uint8_t length) {
             new_hid_data                 = true;
             break;
 
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_SM62_ENABLE)
         case _SM62_MEDIA_TITLE_CHUNK: {
             if (length < 3) break;
             uint8_t offset = data[1], total = data[2];
@@ -1045,8 +1068,10 @@ bool process_raw_hid_data(uint8_t *data, uint8_t length) {
                 new_hid_data = true;
             }
             break;
+#endif
 
-        /* Host -> SM62: B1, position seconds LE32, duration seconds LE32.
+#if defined(KEYBOARD_ergohaven_sm62) || defined(PHENOM_LCD_SM62_ENABLE)
+        /* Host -> display: B1, position seconds LE32, duration seconds LE32.
          * A zero duration explicitly clears the timeline. */
         case _MEDIA_PROGRESS:
             if (length >= 9) {
@@ -1078,6 +1103,13 @@ bool process_raw_hid_data(uint8_t *data, uint8_t length) {
     if (new_hid_data) {
         hid_sync_time        = timer_read32();
         hid_data.hid_changed = new_hid_data;
+#ifdef PHENOM_LCD_SM62_MODES
+        if (data[0] == _MEDIA_ARTIST || data[0] == _MEDIA_TITLE || data[0] == _MEDIA_PROGRESS ||
+            (data[0] == _SM62_MEDIA_TITLE_CHUNK && sm62_title_received == sm62_title_total)) {
+            media_received = true;
+            media_sync_time = hid_sync_time;
+        }
+#endif
 #if defined(KEYBOARD_ergohaven_sm62)
         sm62_timeout_cleared = false;
 #endif
@@ -1293,6 +1325,13 @@ static void sm62_hid_relay_task(void) {
 #    endif
 
 void raw_hid_receive_kb(uint8_t *data, uint8_t length) {
+#ifdef PHENOM_LCD_ENABLE
+    if (phenom_lcd_diagnostics_hid(data, length)) {
+        const uint64_t magic = VIAL_HID_MAGIC;
+        memcpy(data, &magic, sizeof(magic));
+        return;
+    }
+#endif
 #ifdef EH_APP_LAYOUT_ENABLE
     bool app_layout_event_poll = length > 0 && (data[0] == EH_APP_LAYOUT_EVENT_POLL
 #if defined(KEYBOARD_ergohaven_sm62)
@@ -1346,6 +1385,13 @@ void keyboard_post_init_hid(void) {
 #else
 
 void raw_hid_receive_kb(uint8_t *data, uint8_t length) {
+#ifdef PHENOM_LCD_ENABLE
+    if (phenom_lcd_diagnostics_hid(data, length)) {
+        const uint64_t magic = VIAL_HID_MAGIC;
+        memcpy(data, &magic, sizeof(magic));
+        return;
+    }
+#endif
 #ifdef EH_APP_LAYOUT_ENABLE
     bool app_layout_event_poll = length > 0 && (data[0] == EH_APP_LAYOUT_EVENT_POLL
 #if defined(KEYBOARD_ergohaven_sm62)

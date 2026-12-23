@@ -22,6 +22,13 @@ void qp_lvgl_flush_input_service(void) {
     return;
 #else
     if (!sm62_input_initialized || sm62_input_running) return;
+#    if defined(PHENOM_LCD_SM62_INPUT_SERVICE)
+    extern void phenom_lcd_matrix_service(void);
+    sm62_input_running = true;
+    phenom_lcd_matrix_service();
+    sm62_input_running = false;
+#    else
     protocol_keyboard_task();
+#    endif
 #endif
 }

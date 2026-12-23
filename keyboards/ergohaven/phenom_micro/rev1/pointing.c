@@ -12,8 +12,13 @@
 #include "src/eh_pointing.h"
 #include "ergohaven_rgb.h"
 #include "src/eh_split_sync.h"
+#include "synchronization_util.h"
 #include "via.h"
 #include "pointing_device_internal.h"
+#include "src/phenom_lcd.h"
+#include "src/phenom_module.h"
+#include "src/phenom_lcd_runtime.h"
+extern void encoder_quadrature_post_init(void);
 
 static_assert(sizeof(kb_settings_split_pointing_t) <= RPC_M2S_BUFFER_SIZE, "Split pointing settings exceed the RPC buffer");
 
@@ -38,6 +43,7 @@ typedef enum {
     PHENOM_MODULE_NONE,
     PHENOM_MODULE_TRACKBALL,
     PHENOM_MODULE_TOUCHPAD,
+    PHENOM_MODULE_DISPLAY,
 } phenom_module_t;
 
 typedef union {
@@ -256,7 +262,61 @@ static void phenom_commit_module_probe(bool touchpad_available, bool trackball_a
     phenom_applied_devices_valid  = false;
 }
 
+static bool phenom_shared_pins_parked;
+
+bool encoder_quadrature_pins_available(uint8_t index) {
+    (void)index;
+    // QMK initializes the encoder before pointing and post-init. Sample
+    // ADC0 first; unknown and LCD-present both exclude the shared pins.
+#ifdef PHENOM_LCD_ADC0_MARKER
+    if (phenom_lcd_marker_present()) return false;
+#endif
+    return !phenom_shared_pins_parked && !phenom_lcd_owned() &&
+           phenom_module_local_request(is_keyboard_left()) != PHENOM_MODULE_REQUEST_UNAVAILABLE;
+}
+
+// Mainloop only, on both halves. True means ordinary GPIO cannot be used.
+static bool phenom_update_lcd_owner(void) {
+    // Historical journal selectors are not hardware requests. Keep the
+    // ordinary bus parked on unreadable storage, but trust a confirmed LCD.
+    bool park = phenom_module_local_request(is_keyboard_left()) == PHENOM_MODULE_REQUEST_UNAVAILABLE;
+    bool display = false;
+#ifdef PHENOM_LCD_ADC0_MARKER
+    const bool marker = phenom_lcd_marker_present();
+    const bool ready = phenom_lcd_marker_ready();
+    display = ready && marker;
+    park |= !ready;
+#endif
+    if (display || park) {
+        if (!display && phenom_lcd_owned()) phenom_lcd_select(false, timer_read32());
+        if (!phenom_shared_pins_parked) {
+            phenom_commit_module_probe(false, false, PHENOM_MODULE_NONE);
+            phenom_lcd_ordinary_release();
+            phenom_probe_streak = 0;
+            phenom_last_probed_module = PHENOM_MODULE_NONE;
+            phenom_shared_pins_parked = true;
+        }
+        if (display && !phenom_lcd_owned()) {
+            phenom_lcd_select(true, timer_read32());
+            phenom_commit_module_probe(false, false, PHENOM_MODULE_DISPLAY);
+        } else if (!display) {
+            phenom_commit_module_probe(false, false, PHENOM_MODULE_NONE);
+        }
+        return true;
+    }
+    if (phenom_shared_pins_parked) {
+        if (phenom_lcd_owned()) phenom_lcd_select(false, timer_read32());
+        phenom_commit_module_probe(false, false, PHENOM_MODULE_NONE);
+        // Re-seed the encoder only after releasing LCD RESET/BL. Ordinary
+        // selection changes never reinitialize it or disturb sensor probing.
+        phenom_shared_pins_parked = false;
+        encoder_quadrature_post_init();
+    }
+    return false;
+}
+
 static bool phenom_detect_modules(bool force) {
+    if (phenom_update_lcd_owner()) return false;
     if (!force && timer_elapsed32(phenom_last_probe_time) < PHENOM_MODULE_PROBE_INTERVAL_MS) {
         return false;
     }
@@ -398,40 +458,89 @@ void via_set_layout_options_kb(uint32_t value) {
     phenom_apply_device_config();
 }
 
-static void phenom_sync_config_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
-    if (in_len == sizeof(uint32_t) && in_data != NULL) {
-        uint32_t value = 0;
-        memcpy(&value, in_data, sizeof(value));
-        value = phenom_upgrade_raw(value);
-        if (via_get_layout_options() != value) {
-            via_set_layout_options(value);
-        } else {
-            via_set_layout_options_kb(value);
+/* Legacy split settings mailbox: UART callbacks already hold the split mutex.
+ * Only the ordinary mainloop applies settings or accesses EEPROM. */
+typedef union {
+    uint32_t raw;
+    kb_settings_split_pointing_t devices;
+    kb_settings_led_colors_t leds;
+} phenom_legacy_payload_t;
+
+enum { LEGACY_RAW, LEGACY_DEVICES, LEGACY_LEDS, LEGACY_COUNT };
+static const uint8_t legacy_lengths[LEGACY_COUNT] = {
+    sizeof(uint32_t), sizeof(kb_settings_split_pointing_t), sizeof(kb_settings_led_colors_t),
+};
+static struct {
+    phenom_legacy_payload_t value;
+    bool valid, pending, applied;
+} legacy_request[LEGACY_COUNT];
+
+static void phenom_legacy_receive(unsigned kind, uint8_t in_len, const void *in, uint8_t out_len, void *out) {
+    if (out_len != 1 || !out) return;
+    *(uint8_t *)out = 0;
+    if (!in || in_len != legacy_lengths[kind]) return;
+    if (legacy_request[kind].valid && !memcmp(&legacy_request[kind].value, in, in_len)) {
+        if (legacy_request[kind].applied) eh_sync_settings_ack(out_len, out);
+        return;
+    }
+    memcpy(&legacy_request[kind].value, in, in_len);
+    legacy_request[kind].valid = true;
+    legacy_request[kind].pending = true;
+    legacy_request[kind].applied = false;
+}
+
+static void phenom_sync_config_rpc(uint8_t in_len, const void *in, uint8_t out_len, void *out) {
+    phenom_legacy_receive(LEGACY_RAW, in_len, in, out_len, out);
+}
+
+static void phenom_sync_split_pointing_settings_rpc(uint8_t in_len, const void *in, uint8_t out_len, void *out) {
+    phenom_legacy_receive(LEGACY_DEVICES, in_len, in, out_len, out);
+}
+
+static void phenom_sync_led_colors_rpc(uint8_t in_len, const void *in, uint8_t out_len, void *out) {
+    phenom_legacy_receive(LEGACY_LEDS, in_len, in, out_len, out);
+}
+
+static void phenom_legacy_sync_task(void) {
+    static unsigned cursor;
+    unsigned kind = cursor;
+    phenom_legacy_payload_t value;
+    split_shared_memory_lock();
+    for (unsigned i = 0; i < LEGACY_COUNT && !legacy_request[kind].pending; ++i) kind = (kind + 1) % LEGACY_COUNT;
+    if (!legacy_request[kind].pending) {
+        split_shared_memory_unlock();
+        return;
+    }
+    memcpy(&value, &legacy_request[kind].value, legacy_lengths[kind]);
+    legacy_request[kind].pending = false;
+    split_shared_memory_unlock();
+    cursor = (kind + 1) % LEGACY_COUNT;
+
+    switch (kind) {
+        case LEGACY_RAW: {
+            uint32_t raw = phenom_upgrade_raw(value.raw);
+            if (via_get_layout_options() != raw) via_set_layout_options(raw);
+            else via_set_layout_options_kb(raw);
+            break;
         }
-        eh_sync_settings_ack(out_len, out_data);
+        case LEGACY_DEVICES:
+            set_split_pointing_settings(value.devices);
+            phenom_applied_devices_valid = false;
+            break;
+        case LEGACY_LEDS:
+            set_settings_led_colors(value.leds);
+            break;
     }
-}
 
-static void phenom_sync_split_pointing_settings_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
-    if (in_len == sizeof(kb_settings_split_pointing_t) && in_data != NULL) {
-        kb_settings_split_pointing_t value;
-        memcpy(&value, in_data, sizeof(value));
-        set_split_pointing_settings(value);
-        phenom_applied_devices_valid = false;
-        eh_sync_settings_ack(out_len, out_data);
-    }
-}
-
-static void phenom_sync_led_colors_rpc(uint8_t in_len, const void *in_data, uint8_t out_len, void *out_data) {
-    if (in_len == sizeof(kb_settings_led_colors_t) && in_data != NULL) {
-        kb_settings_led_colors_t value;
-        memcpy(&value, in_data, sizeof(value));
-        set_settings_led_colors(value);
-        eh_sync_settings_ack(out_len, out_data);
-    }
+    split_shared_memory_lock();
+    // ACK a completed apply, not admission. A new request retains its turn.
+    if (!legacy_request[kind].pending && !memcmp(&legacy_request[kind].value, &value, legacy_lengths[kind]))
+        legacy_request[kind].applied = true;
+    split_shared_memory_unlock();
 }
 
 void keyboard_post_init_user(void) {
+    phenom_lcd_runtime_init();
 #ifdef CONSOLE_ENABLE
     debug_enable = true;
     dprintf("keyboard_post_init_user: phenom both halves debug\n");
@@ -459,9 +568,14 @@ void keyboard_post_init_user(void) {
 }
 
 void housekeeping_task_user(void) {
+    // LCD ownership cannot depend on the master pointing task or a slave
+    // report poll. Every half samples its own ADC0 marker from housekeeping.
+    phenom_update_lcd_owner();
+    phenom_lcd_runtime_task();
     static uint32_t last_sync = 0;
 
     if (!is_keyboard_master()) {
+        phenom_legacy_sync_task();
         return;
     }
     if (!is_transport_connected()) {

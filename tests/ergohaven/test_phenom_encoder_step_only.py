@@ -129,13 +129,20 @@ int main(void) {
                 print(model, result.stdout, result.stderr, flush=True)
                 self.assertEqual(result.returncode, 0)
 
-    def test_descriptor_only_removes_interval_and_exact_consumers(self):
-        old = subprocess.check_output(['git', 'show', 'HEAD:' + DESCRIPTOR], cwd=ROOT, text=True)
+    def test_descriptor_preserves_ordinary_fields_and_exact_consumers(self):
+        old = subprocess.check_output(['git', 'show', '2fcf8abef98b5f65802d8942f6ca9c0f6e69d659:' + DESCRIPTOR], cwd=ROOT, text=True)
         expected = re.sub(r'^.*"title": "Encoder interval".*\n', '', old, flags=re.M)
         expected = expected.replace('"1250 ms", "1500 ms"]', '"1250 ms", "1500 ms", "1750 ms", "2000 ms", "2250 ms", "2500 ms", "2750 ms", "3000 ms"]')
         actual = (ROOT / DESCRIPTOR).read_text()
-        self.assertEqual(actual, expected)
         groups = json.loads('[' + actual + ']')
+        legacy = json.loads('[' + expected + ']')
+        for i, group in enumerate(legacy):
+            old_fields = [f for f in group['fields'] if f['qsid'] not in (372, 373)]
+            self.assertEqual([f for f in groups[i]['fields'] if f['qsid'] not in (372, 373) and not 442 <= f['qsid'] <= 447], old_fields)
+            if i < 2:
+                self.assertEqual([f for f in groups[i]['fields'] if f['title'] == 'Module'],
+                                 [{'type':'select','title':'Module','qsid':372+i,
+                                   'variants':['Encoder','Trackball','Touchpad']}])
         for group, qsid in zip(groups[:2], (376, 377)):
             fields = group['fields']
             steps = [f for f in fields if f['title'] == 'Encoder steps']
@@ -152,8 +159,9 @@ int main(void) {
                 self.assertFalse(any(f['qsid'] in (325, 326) for f in all_fields))
                 self.assertEqual([f['qsid'] for f in all_fields if f['title'] == 'Encoder steps'], [376, 377])
                 # Layout/picker/direction data and all other authored includes stay unchanged.
-                self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output(
-                    ['git', 'show', 'HEAD:' + path], cwd=ROOT))
+                original = subprocess.check_output(['git', 'show', '2fcf8abef98b5f65802d8942f6ca9c0f6e69d659:' + path], cwd=ROOT, text=True)
+                current = (ROOT / path).read_text().replace('#include "keyboards/ergohaven/src/json/settings_phenom_display.inc"\n,\n', '')
+                self.assertEqual(current, original)
 
 
 if __name__ == '__main__':

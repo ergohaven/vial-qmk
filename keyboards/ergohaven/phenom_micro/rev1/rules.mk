@@ -49,3 +49,4 @@ SRC += keyboards/ergohaven/phenom_micro/rev1/pointing.c
 SRC += drivers/sensors/azoteq_iqs5xx.c
 SRC += drivers/sensors/pmw3610.c
 SRC += keyboards/ergohaven/src/eh_dual_host.c
+include keyboards/ergohaven/src/phenom_sm62/rules.mk

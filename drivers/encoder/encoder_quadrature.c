@@ -29,6 +29,13 @@
 
 extern volatile bool isLeftHand;
 
+// Boards sharing encoder pads with another module may revoke GPIO ownership.
+// Keep the ordinary quadrature driver unchanged for every other keyboard.
+__attribute__((weak)) bool encoder_quadrature_pins_available(uint8_t index) {
+    (void)index;
+    return true;
+}
+
 __attribute__((weak)) void    encoder_quadrature_init_pin(uint8_t index, bool pad_b);
 __attribute__((weak)) uint8_t encoder_quadrature_read_pin(uint8_t index, bool pad_b);
 
@@ -92,11 +99,19 @@ __attribute__((weak)) void encoder_quadrature_post_init_kb(void) {
 void encoder_quadrature_post_init(void) {
 #ifdef ENCODER_DEFAULT_PIN_API_IMPL
     for (uint8_t i = 0; i < thisCount; i++) {
+        if (!encoder_quadrature_pins_available(i)) {
+            encoder_pulses[i] = 0;
+            continue;
+        }
         encoder_quadrature_init_pin(i, false);
         encoder_quadrature_init_pin(i, true);
     }
     encoder_wait_pullup_charge();
     for (uint8_t i = 0; i < thisCount; i++) {
+        if (!encoder_quadrature_pins_available(i)) {
+            encoder_pulses[i] = 0;
+            continue;
+        }
         encoder_state[i] = (encoder_quadrature_read_pin(i, false) << 0) | (encoder_quadrature_read_pin(i, true) << 1);
     }
 #else
@@ -211,6 +226,10 @@ void encoder_quadrature_handle_read(uint8_t index, uint8_t pin_a_state, uint8_t 
 
 __attribute__((weak)) void encoder_driver_task(void) {
     for (uint8_t i = 0; i < thisCount; i++) {
+        if (!encoder_quadrature_pins_available(i)) {
+            encoder_pulses[i] = 0;
+            continue;
+        }
         encoder_quadrature_handle_read(i, encoder_quadrature_read_pin(i, false), encoder_quadrature_read_pin(i, true));
     }
 }

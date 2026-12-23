@@ -2,6 +2,9 @@
     "name": "Left modules",
     "fields": [
         { "type": "select", "title": "Module", "qsid": 372, "variants": ["Encoder", "Trackball", "Touchpad"] },
+        { "type": "integer", "title": "Display brightness", "qsid": 442, "min": 0, "max": 100, "width": 1 },
+        { "type": "integer", "title": "Display timeout (min)", "qsid": 444, "min": 0, "max": 60, "width": 1 },
+        { "type": "select", "title": "Display rotation", "qsid": 446, "variants": ["0°", "90°", "180°", "270°"] },
         { "type": "select", "title": "Mode", "qsid": 134, "variants": ["Normal", "Sniper", "Scroll", "Text"] },
         { "type": "select", "title": "Ball axis", "qsid": 130, "variants": ["0°", "90°", "180°", "270°"] },
         { "type": "select", "title": "Touch axis", "qsid": 132, "variants": ["0°", "90°", "180°", "270°"] },
@@ -24,6 +27,9 @@
     "name": "Right modules",
     "fields": [
         { "type": "select", "title": "Module", "qsid": 373, "variants": ["Encoder", "Trackball", "Touchpad"] },
+        { "type": "integer", "title": "Display brightness", "qsid": 443, "min": 0, "max": 100, "width": 1 },
+        { "type": "integer", "title": "Display timeout (min)", "qsid": 445, "min": 0, "max": 60, "width": 1 },
+        { "type": "select", "title": "Display rotation", "qsid": 447, "variants": ["0°", "90°", "180°", "270°"] },
         { "type": "select", "title": "Mode", "qsid": 135, "variants": ["Normal", "Sniper", "Scroll", "Text"] },
         { "type": "select", "title": "Ball axis", "qsid": 131, "variants": ["0°", "90°", "180°", "270°"] },
         { "type": "select", "title": "Touch axis", "qsid": 133, "variants": ["0°", "90°", "180°", "270°"] },

@@ -6,6 +6,7 @@
 #include "timer.h"
 #include "deferred_exec.h"
 #include "lvgl.h"
+#include "qp_lvgl_buffer.h"
 
 typedef struct lvgl_state_t {
     uint8_t        fnc_id; // Ideally this should be the pointer of the function to run
@@ -18,14 +19,6 @@ static lvgl_state_t        lvgl_states[2]    = {0}; // For lv_tick_inc and lv_ta
 
 painter_device_t selected_display = NULL;
 void *           color_buffer     = NULL;
-
-#ifndef QP_LVGL_BUFFER_DIVISOR
-#    define QP_LVGL_BUFFER_DIVISOR 10
-#endif
-
-#if QP_LVGL_BUFFER_DIVISOR < 1
-#    error "QP_LVGL_BUFFER_DIVISOR must be at least 1"
-#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Quantum Painter LVGL Integration Internal: qp_lvgl_flush
@@ -116,7 +109,7 @@ bool qp_lvgl_attach(painter_device_t device) {
     static lv_disp_draw_buf_t draw_buf;
     // A small strip is the conservative default. Displays with enough RAM can
     // request a complete frame to avoid exposing strip-by-strip redraws.
-    const size_t count_required   = driver->panel_width * driver->panel_height / QP_LVGL_BUFFER_DIVISOR;
+    const size_t count_required   = QP_LVGL_BUFFER_PIXELS(driver->panel_width, driver->panel_height);
     void *       new_color_buffer = realloc(color_buffer, sizeof(lv_color_t) * count_required);
     if (!new_color_buffer) {
         qp_dprintf("qp_lvgl_attach: fail (could not set up memory buffer)\n");

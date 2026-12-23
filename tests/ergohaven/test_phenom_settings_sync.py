@@ -79,6 +79,9 @@ static bool is_keyboard_master(void) { return master; }
 static bool is_transport_connected(void) { return connected; }
 static uint32_t timer_read32(void) { return now; }
 static uint32_t timer_elapsed32(uint32_t previous) { return now - previous; }
+/* Independent display scheduler is outside the pointing sync seam. */
+static void phenom_lcd_runtime_task(void) {}
+static bool phenom_update_lcd_owner(void) {return false;}
 static kb_settings_split_pointing_t get_split_pointing_settings(void) { return desired; }
 static void set_split_pointing_settings(kb_settings_split_pointing_t value) { peer = value; }
 static kb_settings_led_colors_t get_settings_led_colors(void) {
@@ -146,6 +149,23 @@ int main(int argc, char **argv) {
     split_transaction_table[RPC_PHENOM_SPLIT_POINTING_SETTINGS].slave_callback =
         phenom_sync_split_pointing_settings_rpc;
     set_a();
+#ifdef MICRO_DEFERRED
+    if (!strcmp(argv[1], "deferred")) {
+        tick(); CHECK(attempts == 1 && !peer.axis[1] && !phenom_synced_devices_valid, "enqueue is not an ACK");
+        phenom_legacy_sync_task();
+        CHECK(!memcmp(&desired, &peer, sizeof(peer)), "peer mainloop applies A");
+        tick(); CHECK(attempts == 2 && phenom_synced_devices_valid, "retry acknowledges applied A");
+        tick(); CHECK(attempts == 2, "suppress after matching ACK");
+        set_b(); fail_stage = GET_RPC_RESP_DATA;
+        tick(); phenom_legacy_sync_task();
+        CHECK(peer.axis[1] == 2 && !phenom_synced_devices_valid, "peer can apply despite failed reply");
+        set_a(); fail_stage = -1;
+        tick(); phenom_legacy_sync_task(); tick();
+        CHECK(attempts == 5 && phenom_synced_devices_valid && !memcmp(&desired, &peer, sizeof(peer)), "restore A after indeterminate B");
+        tick(); CHECK(attempts == 5, "suppress after corrective ACK");
+        return 0;
+    }
+#endif
     if (!strcmp(argv[1], "peer_booting")) {
         split_transaction_table[RPC_PHENOM_SPLIT_POINTING_SETTINGS].slave_callback = NULL;
         tick(); CHECK(!phenom_synced_devices_valid, "unregistered receiver cannot acknowledge settings");
@@ -212,15 +232,28 @@ def harness(variant):
         raise ValueError(f"Missing RPC buffer size: {variant}")
     buffer = buffer_match.group()
     rpc = (ROOT / "quantum/split_common/transactions.c").read_text()
+    deferred = '/* Legacy split settings mailbox' in pointing
+    receiver = function(pointing, "phenom_sync_split_pointing_settings_rpc")
+    if deferred:
+        start = pointing.index('/* Legacy split settings mailbox')
+        receiver = r'''
+static void split_shared_memory_lock(void) {}
+static void split_shared_memory_unlock(void) {}
+static uint32_t phenom_upgrade_raw(uint32_t value) {return value;}
+static uint32_t via_get_layout_options(void) {return phenom_via_config.raw;}
+static void via_set_layout_options(uint32_t value) {phenom_via_config.raw = value;}
+static void via_set_layout_options_kb(uint32_t value) {via_set_layout_options(value);}
+static void set_settings_led_colors(kb_settings_led_colors_t value) {(void)value;}
+''' + pointing[start:pointing.index('void keyboard_post_init_user(void)', start)]
     return "\n".join([
-        PREAMBLE, buffer, payload, SUPPORT,
+        PREAMBLE, buffer, '#define MICRO_DEFERRED' if deferred else '', payload, SUPPORT,
         "\n".join(re.findall(r"^static bool\s+phenom_synced_(?:raw|led_colors)_valid[^;]*;", pointing, re.M)),
         function(rpc, "slave_rpc_info_callback"),
         function(rpc, "slave_rpc_exec_callback"),
         function(rpc, "transaction_rpc_exec"),
         function((ROOT / "keyboards/ergohaven/src/eh_split_sync.h").read_text(), "eh_sync_settings"),
         function((ROOT / "keyboards/ergohaven/src/eh_split_sync.h").read_text(), "eh_sync_settings_ack"),
-        function(pointing, "phenom_sync_split_pointing_settings_rpc"),
+        receiver,
         function(pointing, "housekeeping_task_user"), SCENARIOS,
     ])
 
@@ -234,11 +267,15 @@ class SettingsSyncTests(unittest.TestCase):
             for variant in VARIANTS:
                 source = Path(tmp) / f"{variant}.c"
                 executable = Path(tmp) / variant
-                source.write_text(harness(variant))
+                text = harness(variant)
+                source.write_text(text)
                 subprocess.run([os.environ.get("CC", "gcc"), "-std=gnu11", "-Wall", "-Wextra",
-                                "-Werror", "-Wno-unused-parameter", "-fsanitize=undefined",
+                                "-Werror", "-Wno-unused-parameter", "-Wno-unused-function", "-fsanitize=undefined",
                                 "-fno-sanitize-recover=all", str(source), "-o", str(executable)], check=True)
-                for case in cases:
+                # The synchronous profile's exact retry counts cannot apply to the
+                # deferred receiver, which intentionally needs a peer mainloop turn.
+                selected = ("deferred", "slave", "unregistered_response", "invalid_checksum_response") if '#define MICRO_DEFERRED' in text else cases
+                for case in selected:
                     with self.subTest(variant=variant, case=case):
                         result = subprocess.run([str(executable), case], capture_output=True, text=True)
                         self.assertEqual(result.returncode, 0, result.stderr)

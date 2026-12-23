@@ -1,20 +1,24 @@
 // Copyright 2026 Ergohaven
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "keyboards/ergohaven/sm62/render_alias.h"
-#include "src/display/eh_display.h"
-#include "sm62_effect_config.h"
-#include "sm62_date.h"
-#include <lvgl.h>
-#include "application_display.h"
-#include "hid.h"
-#include "ergohaven.h"
-#include "src/eh_settings.h"
-#include <string.h>
-#include "timer.h"
-#include "src/eh_ruen.h"
-#include "keyboards/ergohaven/macropad/sm62_starfield.h"
-#include "sm62_starfield_control.h"
+#ifdef PHENOM_LCD_SM62_ENABLE
+#    include "src/phenom_sm62/bridge.h"
+#else
+#    include "keyboards/ergohaven/sm62/render_alias.h"
+#    include "src/display/eh_display.h"
+#    include "sm62_effect_config.h"
+#    include "sm62_date.h"
+#    include <lvgl.h>
+#    include "application_display.h"
+#    include "hid.h"
+#    include "ergohaven.h"
+#    include "src/eh_settings.h"
+#    include <string.h>
+#    include "timer.h"
+#    include "src/eh_ruen.h"
+#    include "keyboards/ergohaven/macropad/sm62_starfield.h"
+#    include "sm62_starfield_control.h"
+#endif
 
 LV_FONT_DECLARE(sm62_font_unbounded_48);
 LV_FONT_DECLARE(sm62_font_unbounded_16);
@@ -122,6 +126,9 @@ static void screen_main_init(void) {
 
     sm62_starfield_init(&stars, screen_main, 0x0139A62U);
     sm62_stars_update(&stars);
+#ifdef PHENOM_LCD_SM62_ENABLE
+    phenom_sm62_status_init(screen_main);
+#endif
 
     label_layer_number = make_label(screen_main, 40, 17, 160, 21, &sm62_font_zen_regular_20, LV_TEXT_ALIGN_CENTER, 0xC1C1C0, "LAYER / 0");
     lv_obj_t *header_rule = lv_obj_create(screen_main);
@@ -148,6 +155,20 @@ static void screen_main_init(void) {
 }
 
 static void update_time(bool force) {
+#ifdef PHENOM_LCD_SM62_ENABLE
+    uint8_t hours, minutes;
+    bool live = phenom_sm62_clock(&hours, &minutes);
+    if (live != clock_live || force) phenom_sm62_clock_visibility(label_hours, label_colon, label_minutes, live);
+    if (live && (force || !clock_live || lv_label_get_text(label_hours)[0] != '0' + hours / 10 ||
+                 lv_label_get_text(label_hours)[1] != '0' + hours % 10 ||
+                 lv_label_get_text(label_minutes)[0] != '0' + minutes / 10 ||
+                 lv_label_get_text(label_minutes)[1] != '0' + minutes % 10)) {
+        lv_label_set_text_fmt(label_hours, "%02u", hours);
+        lv_label_set_text_fmt(label_minutes, "%02u", minutes);
+        clock_label_positions(true);
+    }
+    clock_live = live;
+#else
     hid_data_t *hid = get_hid_data();
     bool live = is_hid_active() && hid->hours < 24U && hid->minutes < 60U;
     if (!live) {
@@ -166,6 +187,7 @@ static void update_time(bool force) {
     }
     clock_live = true;
     hid->time_changed = false;
+#endif
 }
 
 static void update_language(bool force) {
@@ -187,6 +209,16 @@ static void update_language(bool force) {
 static void update_layer(bool force) {
     uint8_t layer = get_current_layer();
     const char *name = sm62_effective_layer_name(layer);
+#ifdef PHENOM_LCD_SM62_ENABLE
+    if (!phenom_sm62_valid()) {
+        if (force || displayed_layer != UINT8_MAX) {
+            lv_label_set_text_static(label_layer_number, "LAYER / --");
+            lv_label_set_text_static(label_layer_name, "NO MASTER");
+        }
+        displayed_layer = UINT8_MAX;
+        return;
+    }
+#endif
     if (!force && layer == displayed_layer && strcmp(name, displayed_layer_name) == 0) return;
     displayed_layer = layer;
     lv_label_set_text_fmt(label_layer_number, "LAYER / %u", (unsigned)layer);
@@ -218,6 +250,9 @@ static void screen_main_housekeep(void) {
     update_language(false);
     update_time(false);
     sm62_date_update(label_date, false);
+#ifdef PHENOM_LCD_SM62_ENABLE
+    phenom_sm62_status_update();
+#endif
 }
 
 const eh_screen_t eh_screen_clock = {

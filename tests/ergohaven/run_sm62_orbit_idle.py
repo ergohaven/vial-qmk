@@ -157,7 +157,7 @@ int main(int argc,char**argv){
  printf("PASS %u production settings/display assertions side=%u offset=%u scenario=%s\n",checks,side,clock_offset,argv[1]);return 0;
 }
 '''
-qp=(a.source/'quantum/painter/lvgl/qp_lvgl.c').read_text();start=qp.index('void qp_lvgl_flush(');end=qp.index('\nstatic uint32_t tick_task_callback',start);qp=qp[start:end]
+qp=(a.source/'quantum/painter/lvgl/qp_lvgl.c').read_text();start=qp.index('void qp_lvgl_flush(');end=qp.index('\n}',start)+2;qp=qp[start:end]
 src=a.output/'orbit_idle.c';src.write_text(pre+stripped('quantum/sync_timer.c')+stripped('keyboards/ergohaven/sm62/sm62_settings.h')+stripped('keyboards/ergohaven/sm62/sm62_settings.c')+stripped('keyboards/ergohaven/sm62/display_modes.c')+qp+main)
 exe=a.output/'orbit_idle'
 subprocess.run(['gcc','-include',str(a.source/'quantum/sm62_trace.h'),'-std=gnu11','-O1','-Wall','-Wextra','-Werror','-Wno-unused-function','-fsanitize=undefined','-fno-sanitize-recover=all','-DLV_CONF_SKIP','-DLV_USE_COOPERATIVE_REFR=1','-DLV_USE_LOG=1','-DLV_USE_ASSERT_MALLOC=1','-I'+str(a.output/'stubs'),'-I'+str(lvgl),str(src),*sorted(str(f) for f in (lvgl/'src').rglob('*.c')),'-lm','-o',str(exe)],check=True)

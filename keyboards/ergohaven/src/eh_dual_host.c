@@ -811,6 +811,11 @@ void matrix_slave_scan_user(void) {
         layer_state_set_rgb(cur);
     }
 #endif
+    // Keep resets and persistent writes out of a display-driven scan.
+#ifdef PHENOM_LCD_SM62_INPUT_SERVICE
+    extern bool phenom_lcd_local_scan_active(void);
+    if (phenom_lcd_local_scan_active()) return;
+#endif
 #ifdef EH_DUAL_HOST_KEYMAP_PULL
     // sm62: commit the preference record the RPC worker staged BEFORE honouring a
     // deferred reset. (a)-then-(b) within one scan guarantees {pref, ksn=1} is on
