@@ -74,13 +74,12 @@ enum custom_keycodes {
     EH_RSRV7,
 
 #ifdef EH_DUAL_HOST_ENABLE
-    // Dual-host: swap which half is the USB master (src/eh_dual_host.c).
-    // MUST NOT alias EH_RSRV4: the vendor pointing triplet already occupies
-    // EH_RSRV2..EH_RSRV4 (EH_L_SNP/EH_L_SCR/EH_L_TXT), so EH_RSRV4 == EH_L_TXT
-    // and binding the swap hotkey there silently hijacked "Left Text". Use the
-    // free EH_RSRV5 gap instead. Gated so phenom_micro (EH_RSRV5 = HRM_LALT_LPRN)
-    // is unaffected.
+    // Keep the existing wire value unless the board already uses that slot.
+#    ifdef EH_DUAL_HOST_SWAP_SLOT
+    EH_SWAP_MASTER = QK_KB + EH_DUAL_HOST_SWAP_SLOT,
+#    else
     EH_SWAP_MASTER = EH_RSRV5,
+#    endif
 #endif
 };
 

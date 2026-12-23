@@ -3,4 +3,5 @@
 #include "keyboards/ergohaven/src/json/keycodes_ruen.json"
 #include "keyboards/ergohaven/src/json/keycodes_pointing_phenom_micro.json"
 #include "keyboards/ergohaven/src/json/keycodes_ruen_phenom_append.json"
+        ,{"name": "EH_SWAP_MASTER", "shortName": "Swap\nHost", "title": "Swap master half (dual host)"}
     ],

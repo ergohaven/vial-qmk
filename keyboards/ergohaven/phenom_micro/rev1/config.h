@@ -6,15 +6,19 @@
 
 #define EH_SHORT_PRODUCT_NAME "Phenom Micro"
 
+#define EH_DUAL_HOST_ENABLE
+// Append after LG_UNDS in the Micro Vial definition; slot 54 is HRM_LALT_LPRN.
+#define EH_DUAL_HOST_SWAP_SLOT 85
+
 #define BOOTMAGIC_LITE_ROW          1
 #define BOOTMAGIC_LITE_COLUMN       4
 #define BOOTMAGIC_LITE_ROW_RIGHT    6
 #define BOOTMAGIC_LITE_COLUMN_RIGHT 4
 
-#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_RUEN_GEOMETRY
+#define SPLIT_TRANSACTION_IDS_USER RPC_PHENOM_CONFIG, RPC_PHENOM_SPLIT_POINTING_SETTINGS, RPC_PHENOM_LED_COLORS, RPC_RUEN_GEOMETRY, RPC_DUAL_HOST_KEYMAP_WRITE, RPC_DUAL_HOST_RESET
 
-// Phenom split pointing settings occupy 40 bytes; QMK defaults to 32.
-#define RPC_M2S_BUFFER_SIZE 48
+// The shared Phenom keymap push uses up to 255 bytes per RPC.
+#define RPC_M2S_BUFFER_SIZE 255
 
 /* Serial settings */
 #define SERIAL_USART_FULL_DUPLEX
@@ -22,6 +26,8 @@
 #define SERIAL_USART_RX_PIN GP1
 #define SPLIT_HAND_PIN      GP29
 #define SPLIT_WATCHDOG_ENABLE
+// Use the same host-enumeration window as Phenom Mini for two-host boot.
+#define SPLIT_USB_TIMEOUT 5000
 #define SELECT_SOFT_SERIAL_SPEED 1
 
 #define ENCODER_A_PINS       { GP24 }
