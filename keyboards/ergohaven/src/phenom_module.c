@@ -45,7 +45,12 @@ bool phenom_display_accept(const uint8_t value[PHENOM_DISPLAY_SETTINGS_BYTES]) {
 }
 // Matches the settings' canonical journal packing; wire IDs are Phenom-only.
 static unsigned display_field(uint16_t qsid, unsigned *index) {
+    if (qsid == 472) { *index = PHENOM_DISPLAY_SCHEME_INDEX; return 1; }
     if (qsid < 450 || qsid > 469) return 0;
+    // Animation fields are retired from the host API; leave journal/RPC offsets intact.
+    switch (qsid) {
+        case 451: case 452: case 456: case 457: case 466: case 467: return 0;
+    }
     if (qsid < 462) { *index=qsid-450; return 1; }
     if (qsid < 464) { *index=12+2*(qsid-462); return 2; }
     *index=16+qsid-464;
@@ -55,25 +60,26 @@ bool phenom_display_get(uint16_t qsid, void *value, size_t size) {
     ensure_loaded();
     unsigned index, width=display_field(qsid,&index);
     if (!display_certain || !value || !width || size<width) return false;
-    memcpy(value,display+index,width);
+    if (qsid == 450 || qsid == 455) {
+        // Expose the compact Clock/Player/Layout descriptor. Old Orbit falls back to Clock.
+        uint8_t mode = display[index];
+        *(uint8_t *)value = mode == 3 ? 2 : mode == 2 ? 0 : mode;
+    } else {
+        memcpy(value, display + index, width);
+    }
     return true;
 }
 bool phenom_display_set(uint16_t qsid, const void *value, size_t size) {
     unsigned index, width=display_field(qsid,&index);
     uint8_t proposed[PHENOM_DISPLAY_SETTINGS_BYTES];
     if (!value || !width || size<width || !phenom_display_snapshot(proposed)) return false;
-    if (!memcmp(proposed+index,value,width)) return true;
-    if (qsid==450 || qsid==455) {
-        const uint8_t mode=*(const uint8_t *)value;
-        // Leaving fixed Orbit must not immediately be hidden by that same idle mode.
-        if (proposed[index]==2 && mode!=2) {
-            proposed[index+1]=0;
-            if (!proposed[index+2]) proposed[index+2]=20;
-        } else if (mode==2) {
-            proposed[index+1]=1;
-        }
+    if (qsid == 450 || qsid == 455) {
+        uint8_t mode = *(const uint8_t *)value;
+        if (mode > 2) return false;
+        proposed[index] = mode == 2 ? 3 : mode;
+    } else {
+        memcpy(proposed + index, value, width);
     }
-    memcpy(proposed+index,value,width);
     return phenom_display_accept(proposed);
 }
 bool phenom_module_snapshot(uint8_t values[8]) {

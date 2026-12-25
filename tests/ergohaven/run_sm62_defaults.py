@@ -97,11 +97,43 @@ int main(void) {
     check(writes==before,"SET does not synchronously write flash");
     now+=4000;sm62_settings_sync_task();kb_settings_extra_init();
     check(get_hold(0)==175 && get_hold(1)==925,"explicit user edits persist and reload without default enforcement");
+    qmk_settings_proto_t brightness={250};
+    uint8_t level=0;
+    check(sm62_setting_get(&brightness,&level,1)==0 && level==100,"legacy LCD record defaults to full brightness");
+    set_lcd_timeout_mins(30);
+    before=writes;
+    level=45;
+    check(sm62_setting_set(&brightness,&level,1)==0,"advertised brightness accepts a percentage");
+    level=101;
+    check(sm62_setting_set(&brightness,&level,1)!=0,"invalid brightness is rejected");
+    check(sm62_setting_get(&brightness,&level,1)==0 && level==45,"brightness GET confirms SET without waiting for flash");
+    level=46;
+    check(sm62_setting_set(&brightness,&level,1)==0 && get_split_lcd_brightness()==46,
+          "render owner consumes exact percentage, not generic QMK backlight level");
+    level=45;
+    check(sm62_setting_set(&brightness,&level,1)==0 && get_split_lcd_brightness()==45,
+          "adjacent brightness settings are not rounded to tens");
+    check(writes==before,"brightness SET defers flash writes");
+    now+=4000;sm62_settings_sync_task();kb_settings_extra_init();
+    check(sm62_setting_get(&brightness,&level,1)==0 && level==45 && get_lcd_timeout_mins()==30,"brightness and independent timeout survive reload");
+    check(get_hold(0)==175 && get_hold(1)==925,"brightness preserves scene settings");
+    qmk_settings_proto_t palette={251};
+    uint8_t scheme=255;
+    check(sm62_setting_get(&palette,&scheme,1)==0 && scheme==0 && split_display_palette()->accent==0xF2DB95,
+          "legacy marker selects the amber SM62 default");
+    scheme=4;
+    check(sm62_setting_set(&palette,&scheme,1)!=0,"unknown palette rejected");
+    scheme=3;
+    check(sm62_setting_set(&palette,&scheme,1)==0 && split_display_palette()->background==0x171A1D,
+          "Graphite is available immediately");
+    now+=4000;sm62_settings_sync_task();kb_settings_extra_init();
+    check(sm62_setting_get(&palette,&scheme,1)==0 && scheme==3 && get_lcd_timeout_mins()==30
+          && get_split_lcd_brightness()==45 && get_hold(0)==175,"palette survives reload without changing the existing settings");
     printf("failures=%u\n",failures);return failures?1:0;
 }
 '''
 src = a.output / 'settings_probe.c'
-src.write_text(pre + stripped('keyboards/ergohaven/sm62/sm62_settings.h') + stripped('keyboards/ergohaven/sm62/sm62_settings.c') + test)
+src.write_text(pre + stripped('keyboards/ergohaven/src/display/split_display_palette.h') + stripped('keyboards/ergohaven/sm62/sm62_settings.h') + stripped('keyboards/ergohaven/sm62/sm62_settings.c') + test)
 exe = a.output / 'settings_probe'
 subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all',str(src),'-o',str(exe)],check=True)
 r = subprocess.run([str(exe.resolve())],capture_output=True,text=True)

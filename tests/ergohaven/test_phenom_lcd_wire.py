@@ -9,6 +9,7 @@ from test_phenom_lcd_detection import function
 ROOT=Path(__file__).resolve().parents[2]
 PRE=r'''
 #include <stdbool.h>
+#include <string.h>
 #include "phenom_lcd_runtime.h"
 #include "phenom_sm62/clock_view.h"
 #define RPC_M2S_BUFFER_SIZE 48
@@ -16,7 +17,7 @@ static bool host_time, host_layout = true;
 typedef struct {
  uint8_t hours,minutes,day,month; uint16_t year; bool date_valid;
  char media_title[256], media_artist[32];
- uint32_t media_position_seconds, media_duration_seconds; bool media_progress_valid;
+ uint32_t media_position_seconds, media_duration_seconds, media_progress_time; bool media_progress_valid;
 } hid_data_t;
 static hid_data_t hid_input;
 static phenom_clock_view_t shown_clock;
@@ -26,15 +27,18 @@ static bool is_hid_layout_valid(void) { return host_layout; }
 static bool is_hid_media_active(void) { return hid_input.media_title[0]!=0; }
 void phenom_lcd_set_clock(phenom_clock_view_t clock) { shown_clock = clock; }
 void phenom_lcd_set_display_settings(const uint8_t settings[22],bool left) {(void)settings;(void)left;}
-void phenom_lcd_set_media(bool active,const char *title,const char *artist,uint32_t position,uint32_t duration,uint32_t tick) {
- (void)active;(void)title;(void)artist;(void)position;(void)duration;(void)tick;
+static bool media_shown;
+static char shown_title[256];
+static uint32_t shown_position, shown_duration;
+void phenom_lcd_set_media(bool active,const char *title,const char *artist,uint32_t position,uint32_t duration) {
+ media_shown=active; strcpy(shown_title,title); shown_position=position; shown_duration=duration;
+ (void)artist;
 }
 #include "phenom_module.h"
 #include "phenom_lcd.h"
 #include "phenom_lcd_diagnostics.h"
 #include <stdio.h>
 #include <assert.h>
-#include <string.h>
 #define RPC_PHENOM_MODULE_SETTINGS 4
 #define RPC_PHENOM_LCD_VIEW 5
 #define RPC_PHENOM_LCD_DIAGNOSTICS 6
@@ -50,12 +54,14 @@ static void dispatch(int8_t id,uint8_t n,const void *in,uint8_t outn,void *out) 
 }
 static bool left=true,master=true,connected=true,owned,transport=true,echo;
 static uint32_t now=500;
+static uint32_t synced_now;
 static unsigned renders, sent;
 static void raw_hid_send(uint8_t *data,uint8_t n) {(void)data;(void)n;}
 static bool is_keyboard_left(void) {return left;}
 static bool is_keyboard_master(void) {return master;}
 static bool is_transport_connected(void) {return connected;}
 static uint32_t timer_read32(void) {return now;}
+static uint32_t sync_timer_read32(void) {return master ? now : synced_now;}
 static uint32_t last_input_activity_elapsed(void) {return 7;}
 static uint8_t input_lang, input_mods, input_oneshot, input_leds;
 static bool input_caps;
@@ -130,6 +136,7 @@ int main(void) {
  strcpy(hid_input.media_title+247,"Тест");
  strcpy(hid_input.media_artist,"Artist");
  hid_input.media_progress_valid=true; hid_input.media_position_seconds=40; hid_input.media_duration_seconds=100;
+ hid_input.media_progress_time=now;
  now+=100; phenom_lcd_runtime_task(); assert(!peer_media_valid);
  now+=30; echo=true; phenom_lcd_runtime_task(); assert(!peer_media_valid); echo=false;
  for(unsigned i=0;i<MEDIA_PARTS;i++) {
@@ -147,6 +154,53 @@ int main(void) {
 '''
 class Wire(unittest.TestCase):
  def test_production_wire(self): self.run_wire(PRE, MAIN)
+
+ def test_progress_expires_on_both_halves_without_expiring_title(self):
+  pre=PRE.replace('assert(t==now && b==50 && timeout==10 && !r && l==3 && !strcmp(name,"Work") && m==master && c==connected && activity==now-7);',
+                  '(void)t;(void)b;(void)timeout;(void)r;(void)l;(void)name;(void)m;(void)c;(void)activity;')
+  self.run_wire(pre, r'''
+static void check_progress_at(const char *title,uint32_t duration,int line) {
+ if(!media_shown || strcmp(shown_title,title) || shown_duration!=duration || shown_position!=(duration?40u:0u)) {
+  fprintf(stderr,"line %d, master=%d: expected %s/%lu, got %s/%lu\n",line,master,title,(unsigned long)duration,
+          shown_title,(unsigned long)shown_duration);
+ }
+ assert(media_shown && !strcmp(shown_title,title));
+ assert(shown_duration==duration && shown_position==(duration?40u:0u) &&
+        "progress must expire from the last host progress packet, not from refreshes");
+}
+#define check_progress(title,duration) check_progress_at(title,duration,__LINE__)
+static void relay_media(void) {
+ for(unsigned i=0;i<MEDIA_PARTS;i++) {now+=30; phenom_lcd_runtime_task();}
+}
+int main(void) {
+ memset(flash,255,sizeof(flash)); phenom_lcd_runtime_init(); owned=true;
+ strcpy(hid_input.media_title,"Track");
+ hid_input.media_progress_valid=true; hid_input.media_position_seconds=40; hid_input.media_duration_seconds=100;
+ const uint32_t received=UINT32_MAX-400u;
+ now=hid_input.media_progress_time=received;
+ relay_media(); check_progress("Track",100);
+ // A newer title and periodic split snapshots carry the same progress sample.
+ strcpy(hid_input.media_title,"New title");
+ now=received+9700u; relay_media(); check_progress("New title",100);
+ const uint32_t peer_received_at=peer_media_received;
+ master=false; left=false;
+ now=peer_received_at+25u; synced_now=received+9999u; phenom_lcd_runtime_task(); check_progress("New title",100);
+ now++; synced_now++; phenom_lcd_runtime_task(); check_progress("New title",0);
+ master=true; left=true; now=received+10000u; phenom_lcd_runtime_task(); check_progress("New title",0);
+ // A real progress refresh with identical values must still restore the timeline.
+ hid_input.media_progress_time=now;
+ relay_media(); // Finish any stale-clear snapshot already in flight.
+ relay_media(); check_progress("New title",100);
+ master=false; left=false; now=peer_media_received+2u; synced_now=hid_input.media_progress_time-2u;
+ phenom_lcd_runtime_task(); check_progress("New title",100);
+ master=true; left=true; now=hid_input.media_progress_time+500u;
+ hid_input.media_progress_valid=false; hid_input.media_duration_seconds=0;
+ relay_media(); check_progress("New title",0);
+ master=false; left=false; now=peer_media_received+1u; synced_now=hid_input.media_progress_time+800u;
+ phenom_lcd_runtime_task(); check_progress("New title",0);
+ puts("PASS: real split relay and local Player expire progress independently of text across timer wrap, and accept a fresh sample");
+}
+''')
 
  def test_brightness_lease(self):
   pre=PRE.replace('static unsigned renders, sent;', 'static unsigned renders, sent; static uint8_t shown_brightness, relay[2]; static unsigned relays;')

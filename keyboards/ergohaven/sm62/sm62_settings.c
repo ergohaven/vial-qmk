@@ -1,6 +1,7 @@
 // Copyright 2026 Ergohaven
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "sm62_settings.h"
+#include "src/display/split_display_palette.h"
 #include "sm62_side.h"
 #include "eeconfig.h"
 #include "timer.h"
@@ -29,7 +30,12 @@ typedef struct {
 
 _Static_assert(sizeof(sm62_saved_settings_t) == KB_SETTINGS_SM62_SIZE, "SM62 settings layout changed");
 static sm62_saved_settings_t saved;
-/* Reserved LCD block precedes v5 SM62 bytes: no offsets/version changes. */
+/* Preserve the LCD record size and all subsequent EEPROM/RPC offsets.
+ * Legacy version byte 1 means full brightness; tagged bytes carry percent. */
+// The LCD block keeps its legacy layout. Its marker carries the palette;
+// the original 0xA6 is still the board default and preserves old values.
+enum { SM62_BRIGHTNESS_QSID = 250, SM62_SCHEME_QSID = 251,
+       LCD_BRIGHTNESS_TAG = 0x80, LCD_SCHEME_MARKER = 0xA6 };
 static uint8_t lcd_idle[3] = {0xA6, 1, 10};
 _Static_assert(KB_SETTINGS_LCD_SIZE == sizeof(lcd_idle), "LCD idle layout changed");
 static bool timeout_valid(uint8_t minutes) {
@@ -37,8 +43,15 @@ static bool timeout_valid(uint8_t minutes) {
            minutes == 10 || minutes == 15 || minutes == 30 || minutes == 60;
 }
 static bool lcd_idle_valid(const uint8_t *value) {
-    return value[0] == 0xA6 && value[1] == 1 && timeout_valid(value[2]);
+    return value[0] >= LCD_SCHEME_MARKER && value[0] < LCD_SCHEME_MARKER + SPLIT_SCHEME_COUNT && timeout_valid(value[2]) &&
+           (value[1] == 1 || (value[1] >= LCD_BRIGHTNESS_TAG && value[1] <= LCD_BRIGHTNESS_TAG + 100));
 }
+static uint8_t lcd_brightness_percent(void) {
+    return lcd_idle[1] == 1 ? 100 : lcd_idle[1] - LCD_BRIGHTNESS_TAG;
+}
+
+uint8_t get_split_lcd_brightness(void) { return lcd_brightness_percent(); }
+uint8_t split_display_scheme(void) { return lcd_idle[0] - LCD_SCHEME_MARKER; }
 uint8_t get_lcd_timeout_mins(void) { return lcd_idle[2]; }
 uint32_t get_lcd_timeout_ms(void) { return (uint32_t)lcd_idle[2] * 60000U; }
 static bool pending_sync;
@@ -224,6 +237,16 @@ uint16_t sm62_local_keymap_hold_ms(void) {
 }
 
 int sm62_setting_get(const qmk_settings_proto_t *proto, void *setting, size_t maxsz) {
+    if (proto->qsid == SM62_SCHEME_QSID) {
+        if (maxsz < 1) return -1;
+        *(uint8_t *)setting = split_display_scheme();
+        return 0;
+    }
+    if (proto->qsid == SM62_BRIGHTNESS_QSID) {
+        if (maxsz < 1) return -1;
+        *(uint8_t *)setting = lcd_brightness_percent();
+        return 0;
+    }
     if (proto->qsid >= 244 && proto->qsid <= 249) {
         if (maxsz < 1) return -1;
         uint8_t bit = 2U << ((proto->qsid - 244) / 2U);
@@ -249,6 +272,32 @@ int sm62_setting_get(const qmk_settings_proto_t *proto, void *setting, size_t ma
 }
 
 int sm62_setting_set(const qmk_settings_proto_t *proto, const void *setting, size_t maxsz) {
+    if (proto->qsid == SM62_SCHEME_QSID) {
+        if (maxsz < 1) return -1;
+        uint8_t scheme = *(const uint8_t *)setting;
+        if (scheme >= SPLIT_SCHEME_COUNT) return -1;
+        if (scheme != split_display_scheme()) {
+            lcd_idle[0] = LCD_SCHEME_MARKER + scheme;
+            schedule_persist();
+            pending_sync = true;
+            sync_requested_at = timer_read32();
+            delay_sync_after_host_set = true;
+        }
+        return 0;
+    }
+    if (proto->qsid == SM62_BRIGHTNESS_QSID) {
+        if (maxsz < 1) return -1;
+        uint8_t percent = *(const uint8_t *)setting;
+        if (percent > 100) return -1;
+        if (percent != lcd_brightness_percent()) {
+            lcd_idle[1] = percent == 100 ? 1 : LCD_BRIGHTNESS_TAG + percent;
+            schedule_persist();
+            pending_sync = true;
+            sync_requested_at = timer_read32();
+            delay_sync_after_host_set = true;
+        }
+        return 0;
+    }
     if (proto->qsid >= 244 && proto->qsid <= 249) {
         if (maxsz < 1 || ((const uint8_t *)setting)[0] > 1) return -1;
         uint8_t bit = 2U << ((proto->qsid - 244) / 2U);

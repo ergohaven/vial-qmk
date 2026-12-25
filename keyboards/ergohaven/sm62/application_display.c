@@ -3,6 +3,7 @@
 #include "hid.h"
 #include "dynamic_keymap.h"
 #include "src/eh_settings.h"
+#include "src/display/split_display_palette.h"
 
 uint16_t sm62_effective_keycode(uint8_t layer, uint8_t row, uint8_t col) {
     uint16_t code;
@@ -18,6 +19,8 @@ uint16_t sm62_effective_keycode(uint8_t layer, uint8_t row, uint8_t col) {
         --layer;
     } while (true);
 }
+
+const char *split_display_profile_name(void) { return hid_app_layout_profile_name(); }
 
 const char *sm62_effective_layer_name(uint8_t layer) {
     static char name[23];

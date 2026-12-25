@@ -64,10 +64,11 @@ void phenom_lcd_task(uint32_t now, uint8_t brightness, uint8_t timeout_minutes, 
 
 #ifdef PHENOM_LCD_SM62_MODES
 // Mainloop only, physical side. Bytes are the canonical display journal/QSID values.
-void phenom_lcd_set_display_settings(const uint8_t settings[22], bool left);
-// Fresh USB-master media, local or received from split. Pass false on expiry
-// or disconnect. A duration of zero means progress unavailable. The producer
-// owns transport; the renderer copies the strings and never touches HID flags.
+void phenom_lcd_set_display_settings(const uint8_t *settings, bool left);
+void phenom_lcd_set_profile_name(const char *profile);
+// USB-master media, local or received from split. A duration of zero means
+// no fresh progress, even if the title is still active. The producer owns
+// freshness and transport; the renderer copies the strings.
 void phenom_lcd_set_media(bool active, const char *title, const char *artist,
-                          uint32_t position, uint32_t duration, uint32_t now);
+                          uint32_t position, uint32_t duration);
 #endif

@@ -1,4 +1,5 @@
 #include "phenom_module_storage.h"
+#include "display/split_display_palette.h"
 #include <limits.h>
 #include <string.h>
 
@@ -36,7 +37,7 @@ bool phenom_module_store_values_valid(const uint8_t v[8]) {
 
 void phenom_display_store_defaults(uint8_t out[PHENOM_DISPLAY_SETTINGS_BYTES]) {
     static const uint8_t defaults[PHENOM_DISPLAY_SETTINGS_BYTES] = {
-        0,0,20,1,0, 2,1,0,1,0, 1,1, 244,1,244,1, 1,1,1,1,0,0
+        0,0,20,1,0, 0,0,20,1,0, 1,1, 244,1,244,1, 1,1,0,0,0,0, SPLIT_SCHEME_DEFAULT
     };
     if(out) memcpy(out,defaults,sizeof(defaults));
 }
@@ -46,17 +47,18 @@ bool phenom_display_store_values_valid(const uint8_t v[PHENOM_DISPLAY_SETTINGS_B
         unsigned kind=i%5;
         if(v[i]>(kind==0?3:kind==2?240:1)) return false;
     }
-    for(unsigned i=10;i<PHENOM_DISPLAY_SETTINGS_BYTES;i++) {
+    for(unsigned i=10;i<PHENOM_DISPLAY_SCHEME_INDEX;i++) {
         if(i==12 || i==14) {
             if((v[i] | (unsigned)v[i+1]<<8)>10000u) return false;
             i++;
         } else if(v[i]>1) return false;
     }
-    return true;
+    return v[PHENOM_DISPLAY_SCHEME_INDEX] < SPLIT_SCHEME_COUNT;
 }
 
-/* V1 CRC at byte 20 is immutable. V2 extends the payload in the same page. */
-enum { DISPLAY_AT = 20, V2_CRC_AT = DISPLAY_AT + PHENOM_DISPLAY_SETTINGS_BYTES };
+/* Keep the V1 and V2 CRC positions immutable. V3 adds one checked palette byte. */
+enum { DISPLAY_AT = 20, V2_CRC_AT = DISPLAY_AT + PHENOM_DISPLAY_SCHEME_INDEX,
+       V3_CRC_AT = DISPLAY_AT + PHENOM_DISPLAY_SETTINGS_BYTES };
 typedef struct {
     uint32_t sequence, version;
     unsigned index, free_index;
@@ -78,9 +80,12 @@ static phenom_module_store_result_t scan(const phenom_module_store_t *s, latest_
             continue;
         }
         uint32_t version=get32(body+4), seq=get32(body+8);
-        unsigned crc_at=version==2?V2_CRC_AT:DISPLAY_AT;
+        unsigned crc_at=version==3?V3_CRC_AT:version==2?V2_CRC_AT:DISPLAY_AT;
         uint32_t crc=get32(body+crc_at);
-        if(get32(body)!=BODY_MAGIC || (version!=1 && version!=2) || seq==0 || seq==UINT32_MAX || !phenom_module_store_values_valid(body+12) || crc32(body,crc_at)!=crc || (version==2 && !phenom_display_store_values_valid(body+DISPLAY_AT))) {
+        uint8_t display[PHENOM_DISPLAY_SETTINGS_BYTES];
+        phenom_display_store_defaults(display);
+        if (version >= 2 && version <= 3) memcpy(display, body+DISPLAY_AT, crc_at-DISPLAY_AT);
+        if(get32(body)!=BODY_MAGIC || version<1 || version>3 || seq==0 || seq==UINT32_MAX || !phenom_module_store_values_valid(body+12) || crc32(body,crc_at)!=crc || !phenom_display_store_values_valid(display)) {
             unknown=true;
             continue;
         }
@@ -94,12 +99,11 @@ static phenom_module_store_result_t scan(const phenom_module_store_t *s, latest_
             unknown |= !first;
             continue;
         }
-        if(found && seq==latest->sequence && (latest->version!=version || memcmp(latest->values,body+12,8) || (version==2 && memcmp(latest->display,body+DISPLAY_AT,sizeof(latest->display))))) return PHENOM_MODULE_STORE_ERROR;
+        if(found && seq==latest->sequence && (latest->version!=version || memcmp(latest->values,body+12,8) || memcmp(latest->display,display,sizeof(latest->display)))) return PHENOM_MODULE_STORE_ERROR;
         if(!found || seq>latest->sequence) {
             latest->sequence=seq; latest->version=version; latest->index=i;
             memcpy(latest->values,body+12,8);
-            if(version==2) memcpy(latest->display,body+DISPLAY_AT,sizeof(latest->display));
-            else phenom_display_store_defaults(latest->display);
+            memcpy(latest->display,display,sizeof(latest->display));
             found=true;
         }
     }
@@ -157,12 +161,12 @@ static bool save(const phenom_module_store_t *s,const uint8_t *module,const uint
     uint8_t body[256], commit[256];
     memset(body,255,sizeof(body)); memset(commit,255,sizeof(commit));
     uint32_t seq=latest.sequence+1;
-    uint32_t version=display || latest.version==2?2:1;
-    unsigned crc_at=version==2?V2_CRC_AT:DISPLAY_AT;
     if(module) memcpy(latest.values,module,8);
     if(display) memcpy(latest.display,display,sizeof(latest.display));
+    uint32_t version=latest.display[PHENOM_DISPLAY_SCHEME_INDEX] ? 3 : (display || latest.version>=2 ? 2 : 1);
+    unsigned crc_at=version==3?V3_CRC_AT:version==2?V2_CRC_AT:DISPLAY_AT;
     put32(body,BODY_MAGIC); put32(body+4,version); put32(body+8,seq); memcpy(body+12,latest.values,8);
-    if(version==2) memcpy(body+DISPLAY_AT,latest.display,sizeof(latest.display));
+    if(version>=2) memcpy(body+DISPLAY_AT,latest.display,crc_at-DISPLAY_AT);
     uint32_t crc=crc32(body,crc_at); put32(body+crc_at,crc);
     put32(commit,COMMIT_MAGIC); put32(commit+4,seq); put32(commit+8,crc);
     uint32_t off=slot*ENTRY_SIZE;

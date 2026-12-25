@@ -9,6 +9,12 @@
 #include "src/eh_settings.h"
 #include "ergohaven.h"
 
+#if defined(BACKLIGHT_PWM_PERCENT) && !defined(SM62_DUALCORE_RENDER)
+#    define display_backlight backlight_set_percent
+#else
+#    define display_backlight backlight_level_noeeprom
+#endif
+
 painter_device_t display;
 
 /* shared styles */
@@ -103,7 +109,7 @@ void display_apply_brightness(void) {
     if (!sm62_render_is_owner()) { sm62_render_style(16,0,0,0); return; }
 #endif
     if (display_enabled && is_display_on) {
-        backlight_level_noeeprom(get_split_lcd_brightness());
+        display_backlight(get_split_lcd_brightness());
     }
 }
 
@@ -250,9 +256,9 @@ bool display_init_kb(void) {
     backlight_init();
 #ifdef SM62_DISPLAY_SYNC_DELAY_MS
     /* Keep both panels dark while their independent startup paths run. */
-    backlight_level_noeeprom(0);
+    display_backlight(0);
 #else
-    backlight_level_noeeprom(get_split_lcd_brightness());
+    display_backlight(get_split_lcd_brightness());
 #endif
 
     /* Keep the registered painter device across bounded retries.  The ST7789
@@ -295,7 +301,7 @@ bool display_init_kb(void) {
     dprint("display_init_kb - start\n");
 
     backlight_init();
-    backlight_level_noeeprom(get_split_lcd_brightness());
+    display_backlight(get_split_lcd_brightness());
 
     display = qp_st7789_make_spi_device(240, 280, LCD_CS_PIN, LCD_DC_PIN, LCD_RST_PIN, EH_DISPLAY_SPI_DIVISOR, 3);
     qp_set_viewport_offsets(display, 0, 20);
@@ -330,9 +336,9 @@ static void sm62_request_display_power(bool on) {
         display_power_requested = on;
         display_power_attempts = 0;
     }
-    if (!on) backlight_level_noeeprom(0);
+    if (!on) display_backlight(0);
     if (display_power_known && ((on && is_display_on) || (!on && display_power_off))) {
-        if (on) backlight_level_noeeprom(get_split_lcd_brightness());
+        if (on) display_backlight(get_split_lcd_brightness());
         return;
     }
     if (!display || !painter_ready || display_power_attempts >= 5 ||
@@ -344,7 +350,7 @@ static void sm62_request_display_power(bool on) {
     display_power_known = true;
     is_display_on = on;
     display_power_off = !on;
-    backlight_level_noeeprom(on ? get_split_lcd_brightness() : 0);
+    display_backlight(on ? get_split_lcd_brightness() : 0);
 }
 #endif
 
@@ -366,7 +372,7 @@ void display_turn_on(void) {
 #if !defined(K03_DISPLAY_LEFT) && !defined(K03_DISPLAY_RIGHT)
         qp_power(display, true);
 #endif
-        backlight_level_noeeprom(get_split_lcd_brightness());
+        display_backlight(get_split_lcd_brightness());
         is_display_on = true;
     }
 }
@@ -386,7 +392,7 @@ void display_turn_off(void) {
 #if !defined(K03_DISPLAY_LEFT) && !defined(K03_DISPLAY_RIGHT)
         qp_power(display, false);
 #endif
-        backlight_level_noeeprom(0);
+        display_backlight(0);
     }
 }
 #endif

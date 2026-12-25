@@ -74,6 +74,7 @@ bool hid_app_layout_get_keycode(uint8_t layer, uint8_t control, uint16_t *keycod
 bool hid_app_layout_get_visual(uint8_t layer, uint8_t control, uint8_t *visual, uint8_t *state);
 uint32_t hid_app_layout_visual_generation(void);
 bool hid_app_layout_get_name(uint8_t layer, char *name, uint8_t size);
+const char *hid_app_layout_profile_name(void);
 void hid_app_layout_task(void);
 #ifdef EH_SM62_SPLIT_RUNTIME_ENABLE
 const char *hid_sm62_default_layer_name(uint8_t layer);

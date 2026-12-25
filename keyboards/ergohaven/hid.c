@@ -629,6 +629,11 @@ uint32_t hid_app_layout_visual_generation(void) {
     return app_layout_visual_generation;
 }
 
+const char *hid_app_layout_profile_name(void) {
+    return app_layout_active && timer_elapsed32(app_layout_sync_time) < EH_APP_LAYOUT_TIMEOUT_MS
+        && app_layout_name[0] ? app_layout_name : "Default";
+}
+
 bool hid_app_layout_get_name(uint8_t layer, char *name, uint8_t size) {
     if (name == NULL || size == 0 || !app_layout_session_live()) return false;
     if (layer >= EH_APP_LAYOUT_LAYER_COUNT) layer = 0;

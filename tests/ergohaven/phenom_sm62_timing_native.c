@@ -2,7 +2,7 @@
 // Appended after the existing LCD SPI/panel test boundary.
 #include <lvgl.h>
 extern void phenom_lcd_set_display_settings(const uint8_t settings[22], bool left);
-extern void phenom_lcd_set_media(bool,const char *,const char *,uint32_t,uint32_t,uint32_t);
+extern void phenom_lcd_set_media(bool,const char *,const char *,uint32_t,uint32_t);
 extern void ref_init(uint32_t time);
 extern void ref_restart_idle(uint32_t time);
 extern unsigned ref_turn(uint32_t time, const uint8_t settings[22], bool pressed, bool frame);
@@ -96,7 +96,7 @@ int main(void) {
     check(transfers>tx,true,"idle Orbit resumes after configured Layout local idle timeout");
 
     settings[0]=1;settings[1]=0;apply();
-    phenom_lcd_set_media(true,"Long scrolling title whose text exceeds the viewport width", "",45,150,3300);
+    phenom_lcd_set_media(true,"Long scrolling title whose text exceeds the viewport width", "",45,150);
     settle(3300);
     ref_tick(3300);
     uint32_t tick_before=lv_tick_get();

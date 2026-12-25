@@ -96,6 +96,11 @@
 #define LCD_CS_PIN GP6
 #define BACKLIGHT_PWM_DRIVER PWMD3
 #define BACKLIGHT_PWM_CHANNEL RP2040_PWM_CHANNEL_B
+// Preserve the generic QMK backlight settings; LCD percent runs directly on PWM.
+#define BACKLIGHT_PWM_PERCENT
+// Keep PWM close to the previous 2 kHz while increasing duty resolution.
+#define BACKLIGHT_PWM_COUNTER_FREQUENCY 8192000
+#define BACKLIGHT_PWM_PERIOD 4096
 #define QUANTUM_PAINTER_LVGL_USE_CUSTOM_CONF
 #define QUANTUM_PAINTER_DISPLAY_TIMEOUT 0
 #define SM62_DISPLAY_SYNC_DELAY_MS 2500U

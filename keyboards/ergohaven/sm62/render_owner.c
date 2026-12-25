@@ -8,6 +8,7 @@
 #include "src/eh_settings.h"
 #include "src/eh_ruen.h"
 #include "application_display.h"
+#include "src/display/split_display_palette.h"
 #include "src/display/eh_keycode_str.h"
 #include "timer.h"
 #include "qp_lvgl.h"
@@ -97,7 +98,14 @@ void sm62_render_capture(void) {
     uint32_t power=LOAD(&dc_power_request);
     if (!(power&1U) && LOAD(&dc_pwm_valid) && LOAD(&dc_pwm_token)==power) {
         uint8_t next=(uint8_t)LOAD(&dc_pwm);
-        if (!dc_pwm_seen || next!=dc_applied_pwm) { backlight_level_noeeprom(next); dc_applied_pwm=next; dc_pwm_seen=true; }
+        if (!dc_pwm_seen || next!=dc_applied_pwm) {
+#ifdef BACKLIGHT_PWM_PERCENT
+            backlight_set_percent(next);
+#else
+            backlight_level_noeeprom(next);
+#endif
+            dc_applied_pwm=next; dc_pwm_seen=true;
+        }
     }
     sm62_render_snapshot_t *s=sm62_exchange_reserve(&dc_exchange);
     if (!s) return;
@@ -114,6 +122,8 @@ void sm62_render_capture(void) {
     s->stars=sm62_local_stars_enabled(); s->screens_off=sm62_local_screens_off();
     s->hold_ms=sm62_local_keymap_hold_ms();
     s->orbit_idle=sm62_local_orbit_idle_ms(UINT32_MAX);
+    s->scheme=split_display_scheme();
+    strncpy(s->profile,split_display_profile_name(),sizeof(s->profile)-1U);
     UNLOCK();
     s->left=is_keyboard_left(); s->master=is_keyboard_master(); s->layer=get_current_layer(); s->language=get_cur_lang();
     s->mac_modifiers=eh_keycode_str_uses_mac_modifiers();
@@ -222,6 +232,8 @@ bool sm62_view_live(void) { return dc_view->live; }
 bool sm62_view_layout_valid(void) { return dc_view->layout_valid; }
 bool sm62_view_time_live(void) { return dc_view->time_live; }
 bool sm62_view_volume_live(void) { return dc_view->volume_live; }
+const char *sm62_view_profile_name(void) { return dc_view && dc_view->profile[0] ? dc_view->profile : "Default"; }
+uint8_t sm62_view_scheme(void) { return dc_view ? dc_view->scheme : 0; }
 uint8_t sm62_view_layer(void) { return dc_view->layer; }
 uint8_t sm62_view_language(void) { return dc_view->language; }
 bool sm62_view_matrix(uint8_t r,uint8_t c) { return r<10 && c<7 && (dc_view->matrix[r]&(1U<<c)); }

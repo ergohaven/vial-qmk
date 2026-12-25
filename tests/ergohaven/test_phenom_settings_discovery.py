@@ -25,6 +25,7 @@ active=array(current,'qmk_settings_proto_t kb_protos[').replace('kb_protos[KB_SE
 # Only Phenom's active registry feature flags. Callback bodies are irrelevant
 # to enumeration; retain every actual entry/order and the actual query loop.
 header='''#include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -65,11 +66,14 @@ int main(void) {
     for(size_t i=0;i<sizeof(legacy)/sizeof(*legacy);i++)
         if(!seen[legacy[i].qsid]) {fprintf(stderr,"missing legacy QSID %u\\n",legacy[i].qsid);missing++;}
     for(unsigned i=442;i<448;i++) if(!seen[i]) {fprintf(stderr,"missing LCD QSID %u\\n",i);missing++;}
-    for(unsigned i=450;i<470;i++) if(!seen[i]) {fprintf(stderr,"missing display mode QSID %u\\n",i);missing++;}
+    for(unsigned i=450;i<470;i++) {
+        bool retired = i==451 || i==452 || i==456 || i==457 || i==466 || i==467;
+        if(seen[i] == retired) {fprintf(stderr,"incorrect display QSID %u\\n",i);missing++;}
+    }
     if(!seen[470] || !seen[471]) {fprintf(stderr,"missing volatile brightness capabilities\\n");missing++;}
     if(seen[440] || seen[441]) { fprintf(stderr,"unexpected experimental selector\\n"); return 1; }
     if(missing) return 1;
-    printf("PASS: all %zu legacy keyboard QSIDs plus 26 Phenom module/display IDs and 2 volatile capabilities discovered through production paginated query\\n",sizeof(legacy)/sizeof(*legacy));
+    printf("PASS: all %zu legacy keyboard QSIDs plus 20 Phenom module/display IDs and 2 volatile capabilities discovered through production paginated query\\n",sizeof(legacy)/sizeof(*legacy));
     return 0;
 }
 '''
@@ -77,10 +81,10 @@ OUT.mkdir(exist_ok=True)
 descriptor_path='keyboards/ergohaven/src/json/settings_phenom_display.inc'
 groups=json.loads('['+(ROOT/descriptor_path).read_text()+']')
 fields={f['qsid']:f for group in groups for f in group['fields']}
-assert len(fields)==sum(len(group['fields']) for group in groups)==20
-assert sorted(fields)==list(range(450,470))
+assert len(fields)==sum(len(group['fields']) for group in groups)==14
+assert set(fields)==set(range(450,470))-{451,452,456,457,466,467}
 assert [qsid for qsid, field in sorted(fields.items()) if field.get('width')==2]==[462,463]
-assert fields[450]['variants']==fields[455]['variants']==['Clock','Player','Spaceship','Layout']
+assert fields[450]['variants']==fields[455]['variants']==['Clock','Player','Layout']
 for model in ('phenom','phenom_mini','phenom_micro'):
     vial=(ROOT/f'keyboards/ergohaven/{model}/keymaps/v1/vial.json').read_text()
     assert vial.count(f'#include "{descriptor_path}"')==1

@@ -6,8 +6,8 @@ enum { PHENOM_CLOCK, PHENOM_PLAYER, PHENOM_ORBIT, PHENOM_LAYOUT };
 extern const eh_screen_t eh_screen_player, eh_screen_orbit, eh_screen_keymap;
 typedef struct {
     char media_title[256], media_artist[32];
-    uint32_t media_position_seconds, media_duration_seconds, media_progress_time;
-    bool active, media_progress_valid, media_title_changed, media_artist_changed;
+    uint32_t media_position_seconds, media_duration_seconds;
+    bool active, media_title_changed, media_artist_changed;
 } phenom_sm62_player_snapshot_t;
 phenom_sm62_player_snapshot_t *phenom_sm62_player_snapshot(void);
 void sm62_player_frame_completed(void);

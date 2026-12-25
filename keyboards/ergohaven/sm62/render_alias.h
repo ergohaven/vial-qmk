@@ -21,6 +21,9 @@
 #define matrix_is_on sm62_view_matrix
 #define hid_sm62_default_keycode sm62_view_native_code
 #define sm62_effective_keycode sm62_view_effective_code
+#define split_display_profile_name sm62_view_profile_name
+#define split_display_scheme sm62_view_scheme
+#include "src/display/split_display_palette.h"
 #define sm62_effective_layer_name sm62_view_name
 #define layer_name sm62_view_name
 #define hid_app_layout_get_visual sm62_view_visual

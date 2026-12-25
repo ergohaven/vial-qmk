@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "keyboards/ergohaven/sm62/render_alias.h"
+#include "src/display/split_display_palette.h"
 #include "src/display/eh_display.h"
 #include <lvgl.h>
 #include "application_display.h"
@@ -28,12 +29,14 @@ static lv_obj_t *screen_right_player;
 static lv_obj_t *label_title;
 static lv_obj_t *label_artist;
 static lv_obj_t *label_language;
-static lv_obj_t *label_layer_number;
-static lv_obj_t *label_layer_name;
+static lv_obj_t *label_profile;
+static lv_obj_t *label_layer_name, *track_accent, *progress_track, *title_masks[5];
+static lv_obj_t *header_rule;
 static lv_obj_t *label_progress_fill;
 static lv_obj_t *label_track_time;
 static uint8_t displayed_layer = UINT8_MAX;
 static char displayed_layer_name[32];
+static char displayed_profile[SPLIT_DISPLAY_PROFILE_BYTES];
 static sm62_starfield_t stars;
 static bool force_update_pending;
 static uint8_t displayed_language = UINT8_MAX;
@@ -78,7 +81,7 @@ static void make_title_fade(lv_obj_t *parent) {
     /* Five narrow masks make the marquee dissolve into the orange marker. */
     static const lv_opa_t opacity[] = {LV_OPA_COVER, 210, 155, 95, 40};
     for (uint8_t i = 0; i < ARRAY_SIZE(opacity); ++i) {
-        lv_obj_t *mask = make_box(parent, TRACK_LABEL_X + (i * 2), TRACK_LABEL_Y, 2, TRACK_LABEL_HEIGHT, 0x070705);
+        lv_obj_t *mask = title_masks[i] = make_box(parent, TRACK_LABEL_X + (i * 2), TRACK_LABEL_Y, 2, TRACK_LABEL_HEIGHT, 0x070705);
         lv_obj_set_style_bg_opa(mask, opacity[i], 0);
     }
 }
@@ -142,14 +145,18 @@ static void screen_right_player_init(void) {
     sm62_stars_update(&stars);
 
     /* Frame 72: restore the v48 centred header grid. */
-    label_layer_number = make_label(screen_right_player, 40, 17, 160, 21, &sm62_font_zen_regular_20, 0xC1C1C0, LV_TEXT_ALIGN_CENTER, "LAYER / 0");
-    make_box(screen_right_player, 72, 41, 96, 3, 0xF2DB95);
+    label_profile = make_label(screen_right_player, 40, 17, 160, 21, &sm62_font_zen_regular_20, 0xC1C1C0, LV_TEXT_ALIGN_CENTER, "Default");
+    lv_obj_set_x(label_profile, 12);
+    lv_obj_set_width(label_profile, 216);
+    lv_label_set_text(label_profile, "Default");
+    lv_label_set_long_mode(label_profile, LV_LABEL_LONG_DOT);
+    header_rule = make_box(screen_right_player, 72, 41, 96, 3, 0xF2DB95);
     label_layer_name = make_label(screen_right_player, 40, 49, 160, 21, &sm62_font_zen_medium_20, 0xFFF8E7, LV_TEXT_ALIGN_CENTER, "MAIN");
 
     /* Match the accent marker to the visible glyph area, not the 32 px
      * clipping container. 22 px covers the Regular 24 glyph extents,
      * including descenders, while retaining vertical breathing room. */
-    make_box(screen_right_player, 20, TRACK_ACCENT_Y, 5, TRACK_ACCENT_HEIGHT, 0xF2DB95);
+    track_accent = make_box(screen_right_player, 20, TRACK_ACCENT_Y, 5, TRACK_ACCENT_HEIGHT, 0xF2DB95);
     lv_obj_t *title_viewport = lv_obj_create(screen_right_player);
     lv_obj_remove_style_all(title_viewport);
     lv_obj_set_pos(title_viewport, TRACK_LABEL_X, TRACK_LABEL_Y);
@@ -161,7 +168,7 @@ static void screen_right_player_init(void) {
 
     label_artist = make_label(screen_right_player, 20, 149, 200, 32, sm62_player_artist_font(), 0xFFF8E7, LV_TEXT_ALIGN_LEFT, "Waiting for host");
 
-    make_box(screen_right_player, 20, 193, 200, 5, 0x837F76);
+    progress_track = make_box(screen_right_player, 20, 193, 200, 5, 0x837F76);
     label_progress_fill = make_box(screen_right_player, 20, 193, 0, 5, 0xFFF8E7);
     label_track_time = make_label(screen_right_player, 20, 202, 200, 23, &sm62_font_zen_medium_20, 0x929291, LV_TEXT_ALIGN_RIGHT, "--:-- / --:--");
 
@@ -227,12 +234,38 @@ static void update_player(bool force) {
     hid->media_artist_changed = false;
 }
 
+static void update_palette(void) {
+    static uint8_t applied = UINT8_MAX;
+    uint8_t scheme = split_display_scheme();
+    if (scheme == applied) return;
+    applied = scheme;
+    const split_display_palette_t *p = split_display_palette();
+    lv_obj_set_style_bg_color(screen_right_player, lv_color_hex(p->background), 0);
+    lv_obj_set_style_bg_color(header_rule, lv_color_hex(p->accent), 0);
+    lv_obj_set_style_bg_color(track_accent, lv_color_hex(p->accent), 0);
+    lv_obj_set_style_bg_color(progress_track, lv_color_hex(p->subdued), 0);
+    lv_obj_set_style_bg_color(label_progress_fill, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_title, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_artist, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_track_time, lv_color_hex(p->muted), 0);
+    lv_obj_set_style_text_color(label_profile, lv_color_hex(p->secondary), 0);
+    lv_obj_set_style_text_color(label_layer_name, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_language, lv_color_hex(p->text), 0);
+    for (unsigned i = 0; i < ARRAY_SIZE(title_masks); ++i)
+        lv_obj_set_style_bg_color(title_masks[i], lv_color_hex(p->background), 0);
+}
+
 static void update_layer(bool force) {
+    update_palette();
     uint8_t layer = get_current_layer();
     const char *name = sm62_effective_layer_name(layer);
+    const char *profile = split_display_profile_name();
+    if (force || strcmp(displayed_profile, profile)) {
+        memcpy(displayed_profile, profile, strlen(profile) + 1U);
+        lv_label_set_text(label_profile, profile);
+    }
     if (!force && layer == displayed_layer && strcmp(name, displayed_layer_name) == 0) return;
     displayed_layer = layer;
-    lv_label_set_text_fmt(label_layer_number, "LAYER / %u", (unsigned)layer);
     lv_label_set_text(label_layer_name, name);
     strncpy(displayed_layer_name, name, sizeof(displayed_layer_name) - 1U);
     displayed_layer_name[sizeof(displayed_layer_name) - 1U] = '\0';

@@ -5,7 +5,7 @@ import test_phenom_sm62 as prod
 
 prod.C = prod.C[:prod.C.index('int main(')] + r'''
 extern void phenom_lcd_set_display_settings(const uint8_t settings[22], bool left) __attribute__((weak));
-extern void phenom_lcd_set_media(bool,const char *,const char *,uint32_t,uint32_t,uint32_t) __attribute__((weak));
+extern void phenom_lcd_set_media(bool,const char *,const char *,uint32_t,uint32_t) __attribute__((weak));
 extern bool phenom_sm62_busy(void);
 static bool keys[10][8];
 static uint8_t expected[280][480];
@@ -78,15 +78,20 @@ int main(void) {
  // Real player text/progress and fallback; an identical heartbeat is quiet.
  settings[0]=1;settings[3]=0;phenom_lcd_set_display_settings(settings,true);settle();remember();
  assert(phenom_lcd_set_media);
- phenom_lcd_set_media(true,"Орбита","Исполнитель",45,150,t);
+ phenom_lcd_set_media(true,"Орбита","Исполнитель",45,150);
  t+=100;settle();assert(!same());
  remember();count=transfers;
- phenom_lcd_set_media(true,"Орбита","Исполнитель",45,150,t);
+ phenom_lcd_set_media(true,"Орбита","Исполнитель",45,150);
  t+=100;settle();assert(same() && transfers==count);
- phenom_lcd_set_media(true,"Very long track name / Recorded title longer than the viewport", "",45,150,t);
+ // The progress bar and time should clear independently of the title.
+ phenom_lcd_set_media(true,"Орбита","Исполнитель",0,0);
+ t+=100;settle();
+ assert(memcmp(raster[194],expected[194],sizeof(raster[194])) && "expired progress must clear the filled bar");
+ assert(!memcmp(raster[115],expected[115],sizeof(raster[115])) && "expired progress must leave the title alone");
+ phenom_lcd_set_media(true,"Very long track name / Recorded title longer than the viewport", "",45,150);
  t+=100;settle();remember();
  t+=350;settle();assert(!same() && "SM62 marquee advances on a completed-frame lease");
- phenom_lcd_set_media(false,NULL,NULL,0,0,t);
+ phenom_lcd_set_media(false,NULL,NULL,0,0);
  t+=100;settle();assert(!same());
  // A timed-out panel must not walk animation rows or blank settings.
  settings[0]=2;phenom_lcd_set_display_settings(settings,true);settle();count=transfers;

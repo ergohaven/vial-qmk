@@ -13,12 +13,14 @@ LV_FONT_DECLARE(eh_font_iosevka_18);
 LV_FONT_DECLARE(sm62_font_zen_medium_20);
 LV_FONT_DECLARE(sm62_font_zen_medium_28);
 
-#define KEYMAP_BG          0x070705
-#define KEYMAP_KEY_BG      0x070705
+#include "src/display/split_display_palette.h"
+
+#define KEYMAP_BG          (split_display_palette()->background)
+#define KEYMAP_KEY_BG      KEYMAP_BG
 #define KEYMAP_BORDER      KEYMAP_TEXT
-#define KEYMAP_TEXT        0x837F76
-#define KEYMAP_ACTIVE_BG   0xF2DB95
-#define KEYMAP_ACTIVE_TEXT 0x070705
+#define KEYMAP_TEXT        (split_display_palette()->subdued)
+#define KEYMAP_ACTIVE_BG   (split_display_palette()->accent)
+#define KEYMAP_ACTIVE_TEXT KEYMAP_BG
 #define KEYMAP_RELEASE_BG  KEYMAP_ACTIVE_BG
 
 #define KEYMAP_RELEASE_FADE_MS  50U
@@ -441,7 +443,7 @@ static void update_widget_content(key_widgets_t *widget, bool left, uint8_t laye
 
 static void reset_focus(bool left) {
     first_row = phenom_sm62_first_row();
-    first_visual_col = left ? 2 : 0; /* QWE / ASD / ZXC; YUI / HJK / NM, */
+    first_visual_col = left ? 2 : 1; /* Default finger view, excluding the right encoder column. */
     focus_initialized = false;
 }
 
@@ -468,7 +470,14 @@ static void focus_key(bool left, uint8_t row, uint8_t col) {
         else if (visual_col > first_visual_col + 2U) first_visual_col = visual_col - 2U;
     }
     if (first_row > 2U) first_row = 2U;
-    if (first_visual_col > 4U) first_visual_col = 4U;
+    /* Fit the window to the finger grid, extending it only when the pressed
+     * key lies outside that grid (an inboard thumb/encoder contact). */
+    uint8_t min_col = 0, max_col = 6;
+    uint8_t finger_row = phenom_sm62_first_row();
+    while (min_col < visual_col && !visual_key_exists(left, finger_row, matrix_col_from_visual(left, min_col))) ++min_col;
+    while (max_col > visual_col && !visual_key_exists(left, finger_row, matrix_col_from_visual(left, max_col))) --max_col;
+    if (first_visual_col < min_col) first_visual_col = min_col;
+    if (first_visual_col + 2U > max_col) first_visual_col = max_col - 2U;
     focus_initialized = true;
 }
 
@@ -792,7 +801,27 @@ static void screen_keymap_load(void) {
     display_show_view(screen_keymap);
 }
 
+static void keymap_update_palette(void) {
+    static uint8_t applied = UINT8_MAX;
+    uint8_t scheme = split_display_scheme();
+    if (applied == scheme) return;
+    applied = scheme;
+    lv_obj_set_style_bg_color(screen_keymap, lv_color_hex(KEYMAP_BG), 0);
+    for (unsigned i = 0; i < ARRAY_SIZE(keys); ++i) {
+        lv_obj_set_style_shadow_color(keys[i].box, lv_color_hex(KEYMAP_ACTIVE_BG), 0);
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(vertical_grid_lines); ++i) {
+        if (vertical_grid_lines[i]) lv_obj_set_style_bg_color(vertical_grid_lines[i], lv_color_hex(KEYMAP_BORDER), 0);
+        if (horizontal_grid_lines[i]) lv_obj_set_style_bg_color(horizontal_grid_lines[i], lv_color_hex(KEYMAP_BORDER), 0);
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(grid_junctions); ++i) {
+        if (grid_junctions[i]) lv_obj_set_style_img_recolor(grid_junctions[i], lv_color_hex(KEYMAP_BORDER), 0);
+    }
+    force_refresh = true;
+}
+
 static void screen_keymap_housekeep(void) {
+    keymap_update_palette();
     bool left = phenom_sm62_is_left();
     uint8_t layer = get_current_layer();
     bool changed = pending_matrix_change;

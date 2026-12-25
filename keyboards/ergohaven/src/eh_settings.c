@@ -1878,6 +1878,8 @@ qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     DECLARE_SETTING(247, sm62_setting_get, sm62_setting_set),
     DECLARE_SETTING(248, sm62_setting_get, sm62_setting_set),
     DECLARE_SETTING(249, sm62_setting_get, sm62_setting_set),
+    DECLARE_SETTING(250, sm62_setting_get, sm62_setting_set),
+    DECLARE_SETTING(251, sm62_setting_get, sm62_setting_set),
 #endif
 #if !defined(EH_QMK_SETTINGS_DISABLE_LAYER_LEDS) && !defined(KEYBOARD_ergohaven_sm62)
     DECLARE_SETTING(300, leds_color_get, leds_color_set),
@@ -1992,13 +1994,9 @@ qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     DECLARE_SETTING(446, phenom_module_option_get, phenom_module_option_set),
     DECLARE_SETTING(447, phenom_module_option_get, phenom_module_option_set),
     DECLARE_SETTING(450, phenom_display_option_get, phenom_display_option_set),
-    DECLARE_SETTING(451, phenom_display_option_get, phenom_display_option_set),
-    DECLARE_SETTING(452, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(453, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(454, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(455, phenom_display_option_get, phenom_display_option_set),
-    DECLARE_SETTING(456, phenom_display_option_get, phenom_display_option_set),
-    DECLARE_SETTING(457, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(458, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(459, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(460, phenom_display_option_get, phenom_display_option_set),
@@ -2007,12 +2005,11 @@ qmk_settings_proto_t kb_protos[KB_SETTINGS_NPROTOS] PROGMEM = {
     DECLARE_SETTING(463, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(464, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(465, phenom_display_option_get, phenom_display_option_set),
-    DECLARE_SETTING(466, phenom_display_option_get, phenom_display_option_set),
-    DECLARE_SETTING(467, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(468, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(469, phenom_display_option_get, phenom_display_option_set),
     DECLARE_SETTING(470, phenom_preview_option_get, phenom_preview_option_set),
     DECLARE_SETTING(471, phenom_preview_option_get, phenom_preview_option_set),
+    DECLARE_SETTING(472, phenom_display_option_get, phenom_display_option_set),
 #endif
     // clang-format on
 };

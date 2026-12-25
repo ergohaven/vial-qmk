@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "bridge.h"
 #include "../phenom_lcd.h"
+#include "../phenom_module_storage.h"
+#include "../display/split_display_palette.h"
 #ifdef PHENOM_LCD_SM62_MODES
 #include "modes.h"
 #endif
@@ -12,45 +14,48 @@ static lv_disp_draw_buf_t draw_buffer;
 static lv_color_t pixels[PHENOM_LCD_STRIP_MAX_PIXELS];
 static lv_disp_drv_t driver;
 static bool flush_ok;
+static uint8_t desired_scheme, scene_scheme;
+static char desired_profile[SPLIT_DISPLAY_PROFILE_BYTES], scene_profile[SPLIT_DISPLAY_PROFILE_BYTES];
+uint8_t split_display_scheme(void) { return scene_scheme; }
+const char *split_display_profile_name(void) { return scene_profile[0] ? scene_profile : "Default"; }
+void phenom_lcd_set_profile_name(const char *profile) {
+    strncpy(desired_profile, profile, sizeof(desired_profile)-1);
+}
 static phenom_clock_view_t desired_clock = {.hours = UINT8_MAX}, scene_clock;
-static bool desired_clock_stars, scene_clock_stars;
-static uint32_t clock_update_at;
 void phenom_sm62_set_clock(phenom_clock_view_t clock) { desired_clock = clock; }
-void phenom_sm62_set_clock_stars(bool enabled) { desired_clock_stars = enabled; }
 #ifdef PHENOM_LCD_SM62_MODES
 // Disabled until a coherent settings snapshot is supplied. This preserves
 // the existing Phenom Clock/status startup and legacy native callers.
 static struct {
-    uint8_t mode, ship_seconds;
-    bool idle_orbit, layout, cyrillic, date, language, stars, layer, left;
+    uint8_t mode;
+    bool layout, cyrillic, date, language, layer, left;
     uint16_t hold;
 } options = {.date=true,.language=true,.layer=true,.left=true};
 static uint8_t active_mode = UINT8_MAX;
 static bool ready[4], layout_entry, layout_painted;
 static uint8_t view_rotation[4] = {UINT8_MAX,UINT8_MAX,UINT8_MAX,UINT8_MAX};
-static uint32_t activity_at, orbit_restart_at, layout_painted_at, player_tick;
-static bool activity_valid, local_activity_seen, orbit_restart_valid, restart_orbit_idle;
+static uint32_t activity_at, layout_painted_at, player_tick;
+static bool activity_valid, local_activity_seen;
 static bool player_tick_valid;
 static bool scene_date = true, scene_language = true, scene_left = true, scene_layer = true, scene_cyrillic;
 static phenom_sm62_player_snapshot_t desired_media, scene_media;
 static bool media_changed;
 static lv_obj_t *shown, *views[4];
-static const eh_screen_t *const screens[] = {&eh_screen_clock,&eh_screen_player,&eh_screen_orbit,&eh_screen_keymap};
+static const eh_screen_t *const screens[] = {&eh_screen_clock,&eh_screen_player,NULL,&eh_screen_keymap};
 
-void phenom_lcd_set_display_settings(const uint8_t settings[22], bool left) {
+void phenom_lcd_set_display_settings(const uint8_t *settings, bool left) {
     if (!settings) return;
+    desired_scheme = settings[PHENOM_DISPLAY_SCHEME_INDEX];
     const uint8_t side = left ? 0 : 1;
     const uint8_t *s = settings + side * 5U;
     if (s[0] > PHENOM_LAYOUT) return;
-    if ((!options.idle_orbit && s[1]) || options.ship_seconds != s[2])
-        restart_orbit_idle = true;
-    options.mode = s[0]; options.idle_orbit = s[1]; options.ship_seconds = s[2];
+    // Keep retired mode 2 readable from old records without ever entering Orbit.
+    options.mode = s[0] == PHENOM_ORBIT ? PHENOM_CLOCK : s[0];
     if ((!s[3] && s[0] != PHENOM_LAYOUT) || left != options.left) layout_entry = false;
     options.layout = s[3]; options.cyrillic = s[4]; options.left = left;
     options.date = settings[10+side];
     options.hold = settings[12+2*side] | (uint16_t)settings[13+2*side] << 8;
-    options.language = settings[16+side]; options.stars = settings[18+side];
-    desired_clock_stars = options.stars;
+    options.language = settings[16+side];
 }
 
 static bool copy_media_text(char *dst, size_t capacity, const char *src) {
@@ -63,7 +68,7 @@ static bool copy_media_text(char *dst, size_t capacity, const char *src) {
 }
 
 void phenom_lcd_set_media(bool active, const char *title, const char *artist,
-                          uint32_t position, uint32_t duration, uint32_t now) {
+                          uint32_t position, uint32_t duration) {
     if (!active) { title = artist = NULL; duration = 0; }
     media_changed |= active != desired_media.active;
     desired_media.active = active;
@@ -73,8 +78,6 @@ void phenom_lcd_set_media(bool active, const char *title, const char *artist,
     media_changed |= position != desired_media.media_position_seconds || duration != desired_media.media_duration_seconds;
     desired_media.media_position_seconds = position;
     desired_media.media_duration_seconds = duration;
-    desired_media.media_progress_valid = duration != 0;
-    desired_media.media_progress_time = now;
 }
 
 phenom_sm62_player_snapshot_t *phenom_sm62_player_snapshot(void) { return &scene_media; }
@@ -94,11 +97,6 @@ void phenom_sm62_header_visibility(lv_obj_t *number, lv_obj_t *rule, lv_obj_t *n
 
 void phenom_sm62_poll(uint32_t now) {
     if (!activity_valid) { activity_at = now; activity_valid = true; }
-    if (restart_orbit_idle) {
-        orbit_restart_at = now;
-        orbit_restart_valid = true;
-        restart_orbit_idle = false;
-    }
     if (phenom_sm62_layout_observe(options.left, now)) {
         activity_at = now;
         local_activity_seen = true;
@@ -112,24 +110,16 @@ static uint8_t requested_mode(uint32_t now) {
     if ((options.layout || options.mode == PHENOM_LAYOUT) &&
         (layout_entry || (showing_layout && (!layout_painted || now-layout_painted_at < 32U)) ||
          (local_activity_seen && idle < options.hold) || phenom_sm62_layout_active(now))) return PHENOM_LAYOUT;
-    // SM62 idle edits restart Orbit's timer without discarding local Layout activity.
-    uint32_t orbit_idle = now - orbit_restart_at;
-    if (!orbit_restart_valid || idle < orbit_idle) orbit_idle = idle;
-    if (options.mode == PHENOM_ORBIT || (options.idle_orbit && orbit_idle >= (uint32_t)options.ship_seconds * 1000U))
-        return PHENOM_ORBIT;
     return options.mode;
 }
 
-static bool layout_interrupt_requested(void) {
-    return active_mode == PHENOM_ORBIT && layout_entry &&
-           (options.layout || options.mode == PHENOM_LAYOUT);
-}
-
 bool phenom_sm62_modes_due(uint32_t now) {
-    if (requested_mode(now) != active_mode || scene_date != options.date || scene_language != options.language ||
+    // The panel's outer loop parks after all strips have shipped. Wake it
+    // for a changed palette even when that scene has no animations or input.
+    if (desired_scheme != scene_scheme || requested_mode(now) != active_mode ||
+        scene_date != options.date || scene_language != options.language ||
         scene_layer != options.layer || scene_left != options.left || scene_cyrillic != options.cyrillic) return true;
     switch (active_mode) {
-        case PHENOM_ORBIT: return phenom_sm62_orbit_due(now);
         case PHENOM_LAYOUT: return phenom_sm62_layout_due(now);
         case PHENOM_PLAYER:
             return media_changed || phenom_sm62_player_due(now) ||
@@ -142,7 +132,8 @@ bool phenom_sm62_modes_due(uint32_t now) {
 void phenom_sm62_pause_animations(void) { player_tick_valid = false; }
 #endif
 bool phenom_sm62_clock_due(uint32_t now) {
-    return desired_clock_stars != scene_clock_stars || (scene_clock_stars && now - clock_update_at >= 50U);
+    (void)now;
+    return false; // Time changes arrive through the host view snapshot.
 }
 // LVGL stays on the keyboard mainloop. Capture its real invalidations, then
 // composite/transfer bounded strips, with keyboard service between transfers.
@@ -197,13 +188,12 @@ void phenom_sm62_reset(void) {
 #ifdef PHENOM_LCD_SM62_MODES
     // Cancel producer leases before a full GRAM repaint. Keep the saved mode.
     phenom_sm62_pause_animations();
-    if (active_mode == PHENOM_ORBIT) sm62_orbit_frame_completed();
     if (active_mode == PHENOM_PLAYER) sm62_player_frame_completed();
     if (active_mode == PHENOM_CLOCK) sm62_main_frame_completed();
 #endif
 }
 static bool scene_changed(uint8_t layer,const char *name,uint8_t lang,bool mac,uint8_t mods,uint8_t leds,bool caps_word,bool valid) {
- return memcmp(&scene_clock, &desired_clock, sizeof(scene_clock)) || view.layer!=layer || strcmp(scene_name,name) || view.lang!=lang || view.mac!=mac || view.mods!=mods || view.leds!=leds || view.cw!=caps_word || view.valid!=valid;
+ return scene_scheme != desired_scheme || strcmp(scene_profile, desired_profile) || memcmp(&scene_clock, &desired_clock, sizeof(scene_clock)) || view.layer!=layer || strcmp(scene_name,name) || view.lang!=lang || view.mac!=mac || view.mods!=mods || view.leds!=leds || view.cw!=caps_word || view.valid!=valid;
 }
 // True also when a newer caller snapshot must be applied after the current frame.
 static bool more_work;
@@ -225,21 +215,6 @@ bool sm62_local_language_enabled(void){
 }
 bool is_hid_layout_valid(void){return view.valid && view.lang <= LANG_RU;}
 bool phenom_sm62_valid(void){return view.valid;}
-void sm62_stars_update(sm62_starfield_t *field) {
-    const bool hidden = lv_obj_has_flag(field->object, LV_OBJ_FLAG_HIDDEN);
-    if (!scene_clock_stars) {
-        if (!hidden) lv_obj_add_flag(field->object, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-    if (hidden) {
-        lv_obj_clear_flag(field->object, LV_OBJ_FLAG_HIDDEN);
-        field->timer = timer_read32();
-        sm62_starfield_wait_for_frame(field);
-    }
-    sm62_starfield_update(field);
-    clock_update_at = field->timer;
-}
-void sm62_diag_star(void){}
 bool phenom_sm62_clock(uint8_t *hours, uint8_t *minutes) {
     *hours = scene_clock.hours;
     *minutes = scene_clock.minutes;
@@ -297,7 +272,7 @@ void phenom_sm62_status_init(lv_obj_t *parent){
  product=lv_label_create(parent);
  lv_obj_set_pos(product,20,124);lv_obj_set_size(product,200,44);
  lv_obj_set_style_text_font(product,&sm62_font_zen_regular_20,0);
- lv_obj_set_style_text_color(product,lv_color_hex(0xFFF8E7),0);
+ lv_obj_set_style_text_color(product,lv_color_hex(split_display_palette()->text),0);
  lv_obj_set_style_text_align(product,LV_TEXT_ALIGN_CENTER,0);
  lv_label_set_text_static(product,"PHENOM");
  for(uint8_t i=0;i<8;i++){
@@ -309,12 +284,16 @@ void phenom_sm62_status_init(lv_obj_t *parent){
  }
 }
 void phenom_sm62_status_update(void){
+ lv_color_t text_color = lv_color_hex(split_display_palette()->text);
+ if(lv_color_to32(lv_obj_get_style_text_color(product,0)) != lv_color_to32(text_color))
+     lv_obj_set_style_text_color(product,text_color,0);
  static const uint8_t masks[]={0x11,0x44,0x22,0x88};
  const char *labels[]={"CTL",view.mac?"OPT":"ALT","SFT",view.mac?"CMD":"GUI","NUM","CAPS","SCRL",view.mac?"MAC":"WIN"};
  for(uint8_t i=0;i<8;i++){
   bool active=i<4?(view.mods&masks[i]):i==4?(view.leds&1):i==5?((view.leds&2)||view.cw):i==6?(view.leds&4):true;
   const char *text=view.valid?labels[i]:"--";
-  lv_color_t color=lv_color_hex(view.valid && active?0xF2DB95:0x837F76);
+  const split_display_palette_t *p = split_display_palette();
+  lv_color_t color=lv_color_hex(view.valid && active ? p->accent : p->subdued);
   if(strcmp(lv_label_get_text(status_labels[i]),text)) lv_label_set_text_static(status_labels[i],text);
   if(lv_color_to32(lv_obj_get_style_text_color(status_labels[i],0))!=lv_color_to32(color)) lv_obj_set_style_text_color(status_labels[i],color,0);
  }
@@ -344,7 +323,6 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
 #ifdef PHENOM_LCD_SM62_MODES
  // Give local key feedback priority over leftover Orbit strips. SPI is
  // already idle here, and the new scene repaints the entire panel.
- if(pending && layout_interrupt_requested()) phenom_sm62_reset();
 #endif
  if(!pending){
   if (!force_full &&
@@ -355,8 +333,9 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
 #endif
       !scene_changed(layer,name,lang,mac,mods,leds,caps_word,valid)) {more_work=false;return true;}
   view.now = now;
-  scene_clock_stars = desired_clock_stars;
   scene_clock=desired_clock;
+  scene_scheme=desired_scheme;
+  memcpy(scene_profile,desired_profile,sizeof(scene_profile));
   strncpy(scene_name,name,sizeof(scene_name)-1);scene_name[sizeof(scene_name)-1]=0;
   view.layer=layer;view.name=scene_name;view.lang=lang;view.mac=mac;view.mods=mods;view.leds=leds;view.cw=caps_word;view.valid=valid;
   if(!display){
@@ -413,7 +392,6 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
       player_tick_valid = true;
   }
   if (changed_mode) {
-      if (mode == PHENOM_ORBIT && options.mode != PHENOM_ORBIT) sm62_orbit_restart();
       if (mode == PHENOM_LAYOUT) layout_painted = false;
       screens[mode]->load();
       force_full = true;
@@ -465,20 +443,12 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
   while(next_row<driver.ver_res && dirty_right[next_row]<dirty_left[next_row])next_row++;
   if(next_row==driver.ver_res) break;
   lv_area_t clip={dirty_left[next_row],next_row,dirty_right[next_row],next_row};
-  // Keep the hard two-full-width-row budget per keyboard loop. In Orbit,
-  // repainting a short gap is cheaper than an extra refresh/SPI window.
-  int padding_limit = 16;
-#ifdef PHENOM_LCD_SM62_MODES
-  if(active_mode == PHENOM_ORBIT) padding_limit = 128;
-#endif
+  const int padding_limit = 16;
   int dirty_pixels = clip.x2 - clip.x1 + 1;
   for (int following = next_row + 1;
        following < driver.ver_res && following - next_row < PHENOM_LCD_STRIP_MAX_ROWS;
        ++following) {
-      if (dirty_left[following] > dirty_right[following]) {
-          if (padding_limit == 16) break;
-          continue;
-      }
+      if (dirty_left[following] > dirty_right[following]) break;
       int left = LV_MIN(clip.x1, dirty_left[following]);
       int right = LV_MAX(clip.x2, dirty_right[following]);
       int packed_pixels = (right - left + 1) * (following - next_row + 1);
@@ -492,14 +462,6 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
   lv_refr_now(display);
   next_row=clip.y2+1;
 #ifdef PHENOM_LCD_SM62_INPUT_SERVICE
-#    ifdef PHENOM_LCD_SM62_MODES
-  if(flush_ok && active_mode == PHENOM_ORBIT && (options.layout || options.mode == PHENOM_LAYOUT)) {
-      // The SM62 post-flush hook has just serviced the local matrix. Latch
-      // the edge now but switch scenes outside LVGL, on the next outer turn.
-      phenom_sm62_poll(now + (phenom_lcd_refresh_clock_us()-started)/1000u);
-      if(layout_interrupt_requested()) break;
-  }
-#    endif
  } while(flush_ok && ++strips < 8 && phenom_lcd_refresh_clock_us()-started < 4000u);
 #else
  } while(false); // Single-strip baseline for the legacy native oracles.
@@ -510,7 +472,6 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
  if (!pending && flush_ok) {
 #ifdef PHENOM_LCD_SM62_MODES
   switch (active_mode) {
-    case PHENOM_ORBIT: sm62_orbit_frame_completed(); break;
     case PHENOM_PLAYER: sm62_player_frame_completed(); break;
     case PHENOM_LAYOUT:
       if (!layout_painted) { layout_painted = true; layout_painted_at = now; }

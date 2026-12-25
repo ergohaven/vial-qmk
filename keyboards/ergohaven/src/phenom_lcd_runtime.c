@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include QMK_KEYBOARD_H
 #include "phenom_lcd_runtime.h"
+#include "display/split_display_palette.h"
 #include "phenom_sm62/clock_view.h"
 #include "hid.h"
 #include "phenom_module.h"
@@ -12,10 +13,11 @@
 #include "src/eh_split_sync.h"
 #include "transactions.h"
 #include "split_util.h"
+#include "sync_timer.h"
 #include "synchronization_util.h"
 #include <string.h>
 // Internal RPC only; diagnostic wire V1/V2 remains frozen.
-typedef struct {uint8_t layer; char name[LAYER_LABEL_SIZE]; uint8_t lang, mac, mods, leds, caps_word; phenom_clock_view_t clock;} phenom_lcd_view_t;
+typedef struct {uint8_t layer; char name[LAYER_LABEL_SIZE], profile[SPLIT_DISPLAY_PROFILE_BYTES]; uint8_t lang, mac, mods, leds, caps_word; phenom_clock_view_t clock;} phenom_lcd_view_t;
 _Static_assert(sizeof(phenom_lcd_view_t) <= RPC_M2S_BUFFER_SIZE, "LCD view exceeds RPC buffer");
 static phenom_lcd_view_t peer_view, sent_view;
 static bool peer_view_valid, sent_view_valid;
@@ -153,11 +155,19 @@ static void display_sync_task(bool master, bool connected, uint32_t now) {
 #ifdef PHENOM_LCD_SM62_MODES
 typedef struct {
     char title[256], artist[32];
-    uint32_t position, duration;
+    uint32_t position, duration, progress_time; // Receipt time of the host progress report, in the master's clock.
 } phenom_media_t;
 typedef struct { uint8_t sequence, part, bytes[46]; } phenom_media_packet_t;
 _Static_assert(sizeof(phenom_media_packet_t) <= RPC_M2S_BUFFER_SIZE && sizeof(phenom_media_packet_t) != sizeof(phenom_lcd_view_t), "invalid media RPC envelope");
 enum { MEDIA_PARTS = (sizeof(phenom_media_t)+45)/46 };
+_Static_assert(MEDIA_PARTS == 7, "media progress time must fit in the existing final part");
+enum { MEDIA_PROGRESS_TTL_MS = 10000, MEDIA_CLOCK_SKEW_MS = 1000 };
+static bool media_progress_fresh(uint32_t now, uint32_t received) {
+    const uint32_t elapsed = now - received;
+    // Both halves use the master's time. Allow a slightly late clock update,
+    // as for split input activity, without treating it as a long elapsed time.
+    return elapsed < MEDIA_PROGRESS_TTL_MS || elapsed > UINT32_MAX - MEDIA_CLOCK_SKEW_MS;
+}
 // Writable by the split callback only while the split lock is held.
 static phenom_media_t media_staging, peer_media;
 static uint8_t media_rx_sequence, media_rx_parts;
@@ -230,7 +240,7 @@ static void view_rpc(uint8_t in_len,const void *in,uint8_t out_len,void *out) {
 #endif
     if(in_len!=sizeof(peer_view) || !in || out_len!=1 || !out) return;
     phenom_lcd_view_t value; memcpy(&value,in,sizeof(value));
-    if(value.layer>=DYNAMIC_KEYMAP_LAYER_COUNT || value.name[LAYER_LABEL_SIZE-1] || (value.lang>1 && value.lang!=UINT8_MAX) || value.mac>1 || value.caps_word>1 ||
+    if(value.layer>=DYNAMIC_KEYMAP_LAYER_COUNT || value.name[LAYER_LABEL_SIZE-1] || value.profile[SPLIT_DISPLAY_PROFILE_BYTES-1] || (value.lang>1 && value.lang!=UINT8_MAX) || value.mac>1 || value.caps_word>1 ||
        (value.clock.hours != UINT8_MAX && (value.clock.hours > 23 || value.clock.minutes > 59)) ||
        (value.clock.day && (value.clock.day > 31 || !value.clock.month || value.clock.month > 12 ||
                             (value.clock.year_lo | (value.clock.year_hi << 8)) < 2000 ||
@@ -264,7 +274,7 @@ void phenom_lcd_runtime_task(void) {
     preview_sync_task(master,connected,now);
     phenom_lcd_view_t view={.lang=UINT8_MAX,.clock={.hours=UINT8_MAX}};
 #ifdef PHENOM_LCD_SM62_MODES
-    // This task runs only from housekeeping. Keep the 296-byte working
+    // This task runs only from housekeeping. Keep the media working
     // copy off the process stack while rendering or persisting peer state.
     // RPC callbacks use separate buffers; nothing retains this scratch copy.
     static phenom_media_t media;
@@ -288,14 +298,18 @@ void phenom_lcd_runtime_task(void) {
         view.layer=get_current_layer();
         const char *name=layer_name(view.layer);
         if(name) strncpy(view.name,name,sizeof(view.name)-1);
+#ifdef EH_APP_LAYOUT_ENABLE
+        strncpy(view.profile,hid_app_layout_profile_name(),sizeof(view.profile)-1);
+#endif
         const hid_data_t *host = get_hid_data();
 #ifdef PHENOM_LCD_SM62_MODES
         if(is_hid_media_active()) {
             strncpy(media.title,host->media_title,sizeof(media.title)-1);
             strncpy(media.artist,host->media_artist,sizeof(media.artist)-1);
-            if(host->media_progress_valid) {
+            if(host->media_progress_valid && media_progress_fresh(timer_read32(),host->media_progress_time)) {
                 media.duration=host->media_duration_seconds;
                 media.position=host->media_position_seconds;
+                media.progress_time=host->media_progress_time;
             }
         }
         media_sync(&media,connected,now);
@@ -334,8 +348,14 @@ void phenom_lcd_runtime_task(void) {
         if(!phenom_display_snapshot(settings)) phenom_display_store_defaults(settings);
         phenom_lcd_set_display_settings(settings,side==0);
         if(settings[20+side]) brightness=0;
-        phenom_lcd_set_media(media_present(&media),media.title,media.artist,media.position,media.duration,now);
+        // Keep text and the link heartbeat independent of the progress sample.
+        // A part sent just before expiry can arrive after it on the peripheral.
+        if(!master && media.duration && !media_progress_fresh(sync_timer_read32(),media.progress_time)) {
+            media.position=media.duration=0;
+        }
+        phenom_lcd_set_media(media_present(&media),media.title,media.artist,media.position,media.duration);
 #endif
+        phenom_lcd_set_profile_name(view.profile);
         phenom_lcd_set_clock(view.clock);
         phenom_lcd_set_status(view.lang,view.mac,view.mods,view.leds,view.caps_word,valid);
         phenom_lcd_task(now,brightness,values[4+side],values[6+side],view.layer,view.name,master,connected,now-last_input_activity_elapsed());

@@ -66,6 +66,9 @@ void eeconfig_update_backlight_default(void);
 // implementation specific
 void backlight_init_ports(void);
 void backlight_set(uint8_t level);
+#ifdef BACKLIGHT_PWM_PERCENT
+void backlight_set_percent(uint8_t percent);
+#endif
 void backlight_task(void);
 
 #ifdef BACKLIGHT_BREATHING

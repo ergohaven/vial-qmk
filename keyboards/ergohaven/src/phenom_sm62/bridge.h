@@ -30,7 +30,6 @@ bool is_hid_layout_valid(void);
 bool phenom_sm62_valid(void);
 void sm62_main_frame_completed(void);
 bool phenom_sm62_clock_due(uint32_t now);
-void phenom_sm62_set_clock_stars(bool enabled);
 void sm62_stars_update(sm62_starfield_t *field);
 void sm62_diag_star(void);
 void sm62_date_update(lv_obj_t *label,bool force);

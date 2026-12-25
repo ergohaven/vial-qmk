@@ -12,7 +12,8 @@ typedef struct {
     hid_data_t hid;
     uint16_t native_codes[16][10][7];
     uint16_t effective_codes[16][10][7];
-    char names[16][23];
+    char names[16][23], profile[23];
+    uint8_t scheme;
     uint8_t visuals[62], states[62], matrix[10];
     sm62_side_settings_t sides[2];
     uint64_t presses, releases;
@@ -55,6 +56,8 @@ bool sm62_view_matrix(uint8_t row, uint8_t col);
 uint16_t sm62_view_native_code(uint8_t layer, uint8_t row, uint8_t col);
 uint16_t sm62_view_effective_code(uint8_t layer, uint8_t row, uint8_t col);
 const char *sm62_view_name(uint8_t layer);
+const char *sm62_view_profile_name(void);
+uint8_t sm62_view_scheme(void);
 bool sm62_view_visual(uint8_t layer, uint8_t control, uint8_t *visual, uint8_t *state);
 uint32_t sm62_view_generation(void);
 const sm62_side_settings_t *sm62_view_local_settings(void);

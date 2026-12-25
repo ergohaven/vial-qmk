@@ -99,20 +99,25 @@ void backlight_init_ports(void) {
 #endif
 }
 
-void backlight_set(uint8_t level) {
-    if (level > BACKLIGHT_LEVELS) {
-        level = BACKLIGHT_LEVELS;
-    }
-
+static void backlight_set_scaled(uint8_t level, uint8_t maximum) {
+    if (level > maximum) level = maximum;
     if (level == 0) {
-        // Turn backlight off
         pwmDisableChannel(&BACKLIGHT_PWM_DRIVER, BACKLIGHT_PWM_CHANNEL - 1);
     } else {
-        // Turn backlight on
-        uint32_t duty = (uint32_t)(cie_lightness(rescale_limit_val(0xFFFF * (uint32_t)level / BACKLIGHT_LEVELS)));
+        uint32_t duty = cie_lightness(rescale_limit_val(0xFFFFUL * level / maximum));
         pwmEnableChannel(&BACKLIGHT_PWM_DRIVER, BACKLIGHT_PWM_CHANNEL - 1, PWM_FRACTION_TO_WIDTH(&BACKLIGHT_PWM_DRIVER, 0xFFFF, duty));
     }
 }
+
+void backlight_set(uint8_t level) {
+    backlight_set_scaled(level, BACKLIGHT_LEVELS);
+}
+
+#ifdef BACKLIGHT_PWM_PERCENT
+void backlight_set_percent(uint8_t percent) {
+    backlight_set_scaled(percent, 100);
+}
+#endif
 
 void backlight_task(void) {}
 

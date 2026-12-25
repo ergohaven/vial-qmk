@@ -1,3 +1,19 @@
+## 1.1
+
+Switch a compatible split keyboard between two wired computers with `Swap Host`.
+
+### What's new
+- **`Swap Host` on Phenom, Phenom Mini, Phenom Micro, and SM62.** Connect one computer by USB to each half, then press `Swap Host` to switch. SM62 shows the action by name on its displays.
+- Phenom, Phenom Mini, and Phenom Micro expose Universal Symbols settings, including a separate macOS geometry option. SM62 has clearer symbol labels. QMK language helper actions remain available where supported.
+- On Phenom keyboards with pointing modules, a momentary-layer key dismisses the automatic mouse layer so the keyboard returns to ordinary typing when you expect it to.
+
+### Before updating
+Export your layout and application profiles in Entropy. Choose the UF2 for your model and hardware revision, and update both halves of a split keyboard with matching firmware. Application layouts require Entropy running on the connected computer.
+
+Thanks to @AlexBSoD and @D19ital.
+
+[Full changelog](https://github.com/ergohaven/vial-qmk/compare/1.0...1.1)
+
 ## 1.0
 
 A new QMK release series as we bring our QMK and RMK firmware toward feature parity. **Numbering restarts at 1.0; this is not a rollback from 4.2.0.**

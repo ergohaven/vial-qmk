@@ -16,10 +16,9 @@ COMMON_VPATH += lib/lvgl
 SRC += $(wildcard lib/lvgl/src/core/*.c lib/lvgl/src/draw/*.c lib/lvgl/src/draw/sw/*.c lib/lvgl/src/font/*.c lib/lvgl/src/misc/*.c lib/lvgl/src/hal/*.c lib/lvgl/src/widgets/*.c)
 SRC += lib/lvgl/src/extra/lv_extra.c lib/lvgl/src/extra/layouts/flex/lv_flex.c
 SRC += keyboards/ergohaven/sm62/screen_clock.c
-SRC += $(addprefix keyboards/ergohaven/macropad/,sm62_starfield.c sm62_font_unbounded_16.c sm62_font_unbounded_48.c sm62_font_zen_medium_16.c sm62_font_zen_medium_20.c sm62_font_zen_regular_20.c)
+SRC += $(addprefix keyboards/ergohaven/macropad/,sm62_font_unbounded_16.c sm62_font_unbounded_48.c sm62_font_zen_medium_16.c sm62_font_zen_medium_20.c sm62_font_zen_regular_20.c)
 
 SRC += $(addprefix $(PHENOM_SRC)/phenom_sm62/,player.c layout.c geometry.c qmk_input.c)
-SRC += keyboards/ergohaven/sm62/screen_orbit_exact.c
 SRC += keyboards/ergohaven/sm62/player_fonts.c
-SRC += $(addprefix $(PHENOM_SRC)/display/,space_mission_anim.c eh_keycode_str.c fonts/eh_font_iosevka_18.c)
+SRC += $(addprefix $(PHENOM_SRC)/display/,eh_keycode_str.c fonts/eh_font_iosevka_18.c)
 SRC += $(addprefix keyboards/ergohaven/macropad/,sm62_layer_04.c sm62_font_zen_medium_17.c sm62_font_zen_medium_28.c sm62_font_zen_regular_24.c sm62_font_zen_bold_24.c)

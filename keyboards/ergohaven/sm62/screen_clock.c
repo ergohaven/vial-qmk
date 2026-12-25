@@ -20,6 +20,8 @@
 #    include "sm62_starfield_control.h"
 #endif
 
+#include "src/display/split_display_palette.h"
+
 LV_FONT_DECLARE(sm62_font_unbounded_48);
 LV_FONT_DECLARE(sm62_font_unbounded_16);
 LV_FONT_DECLARE(sm62_font_zen_regular_20);
@@ -53,18 +55,21 @@ LV_FONT_DECLARE(sm62_font_zen_medium_20);
 #endif
 static const char sm62_build_id[] __attribute__((used)) = SM62_BUILD_ID "-COMMON";
 
-static lv_obj_t *screen_main;
+static lv_obj_t *screen_main, *header_rule;
 static lv_obj_t *label_hours;
 static lv_obj_t *label_minutes;
 static lv_obj_t *label_colon;
 static lv_obj_t *label_date;
 static bool clock_live;
 static lv_obj_t *label_language;
-static lv_obj_t *label_layer_number;
+static lv_obj_t *label_profile;
 static lv_obj_t *label_layer_name;
 static uint8_t displayed_layer = UINT8_MAX;
 static char displayed_layer_name[32];
+static char displayed_profile[SPLIT_DISPLAY_PROFILE_BYTES];
+#ifndef PHENOM_LCD_SM62_ENABLE
 static sm62_starfield_t stars;
+#endif
 static uint8_t displayed_language = UINT8_MAX;
 static lv_obj_t *make_label(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t width, lv_coord_t height, const lv_font_t *font, lv_text_align_t align, uint32_t color, const char *text) {
     lv_obj_t *label = lv_label_create(parent);
@@ -124,14 +129,20 @@ static void screen_main_init(void) {
     lv_obj_set_style_bg_opa(screen_main, LV_OPA_COVER, 0);
     lv_obj_clear_flag(screen_main, LV_OBJ_FLAG_SCROLLABLE);
 
+#ifndef PHENOM_LCD_SM62_ENABLE
     sm62_starfield_init(&stars, screen_main, 0x0139A62U);
     sm62_stars_update(&stars);
+#endif
 #ifdef PHENOM_LCD_SM62_ENABLE
     phenom_sm62_status_init(screen_main);
 #endif
 
-    label_layer_number = make_label(screen_main, 40, 17, 160, 21, &sm62_font_zen_regular_20, LV_TEXT_ALIGN_CENTER, 0xC1C1C0, "LAYER / 0");
-    lv_obj_t *header_rule = lv_obj_create(screen_main);
+    label_profile = make_label(screen_main, 40, 17, 160, 21, &sm62_font_zen_regular_20, LV_TEXT_ALIGN_CENTER, 0xC1C1C0, "Default");
+    lv_obj_set_x(label_profile, 12);
+    lv_obj_set_width(label_profile, 216);
+    lv_label_set_text(label_profile, "Default");
+    lv_label_set_long_mode(label_profile, LV_LABEL_LONG_DOT);
+    header_rule = lv_obj_create(screen_main);
     lv_obj_set_pos(header_rule, 72, 41);
     lv_obj_set_size(header_rule, 96, 3);
     lv_obj_set_style_radius(header_rule, 0, 0);
@@ -206,31 +217,56 @@ static void update_language(bool force) {
     lv_label_set_text_static(label_language, language == LANG_EN ? "EN" : "RU");
 }
 
+static void update_palette(void) {
+    static uint8_t applied = UINT8_MAX;
+    uint8_t scheme = split_display_scheme();
+    if (scheme == applied) return;
+    applied = scheme;
+    const split_display_palette_t *p = split_display_palette();
+    lv_obj_set_style_bg_color(screen_main, lv_color_hex(p->background), 0);
+    lv_obj_set_style_bg_color(header_rule, lv_color_hex(p->accent), 0);
+    lv_obj_set_style_text_color(label_hours, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_minutes, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_colon, lv_color_hex(p->accent), 0);
+    lv_obj_set_style_text_color(label_date, lv_color_hex(p->secondary), 0);
+    lv_obj_set_style_text_color(label_profile, lv_color_hex(p->secondary), 0);
+    lv_obj_set_style_text_color(label_layer_name, lv_color_hex(p->text), 0);
+    lv_obj_set_style_text_color(label_language, lv_color_hex(p->text), 0);
+}
+
 static void update_layer(bool force) {
+    update_palette();
     uint8_t layer = get_current_layer();
     const char *name = sm62_effective_layer_name(layer);
 #ifdef PHENOM_LCD_SM62_ENABLE
     if (!phenom_sm62_valid()) {
         if (force || displayed_layer != UINT8_MAX) {
-            lv_label_set_text_static(label_layer_number, "LAYER / --");
+            displayed_profile[0] = 0;
+            lv_label_set_text(label_profile, "Default");
             lv_label_set_text_static(label_layer_name, "NO MASTER");
         }
         displayed_layer = UINT8_MAX;
         return;
     }
 #endif
+    const char *profile = split_display_profile_name();
+    if (force || strcmp(displayed_profile, profile)) {
+        memcpy(displayed_profile, profile, strlen(profile) + 1U);
+        lv_label_set_text(label_profile, profile);
+    }
     if (!force && layer == displayed_layer && strcmp(name, displayed_layer_name) == 0) return;
     displayed_layer = layer;
-    lv_label_set_text_fmt(label_layer_number, "LAYER / %u", (unsigned)layer);
     lv_label_set_text(label_layer_name, name);
     strncpy(displayed_layer_name, name, sizeof(displayed_layer_name) - 1U);
     displayed_layer_name[sizeof(displayed_layer_name) - 1U] = '\0';
 }
 
 static void screen_main_load(void) {
+#ifndef PHENOM_LCD_SM62_ENABLE
     stars.timer = timer_read32();
     sm62_starfield_wait_for_frame(&stars);
     sm62_stars_update(&stars);
+#endif
     display_show_view(screen_main);
     update_layer(true);
     update_language(true);
@@ -239,13 +275,17 @@ static void screen_main_load(void) {
 }
 
 void sm62_main_frame_completed(void) {
+#ifndef PHENOM_LCD_SM62_ENABLE
     sm62_starfield_frame_completed(&stars);
+#endif
 }
 
 static void screen_main_housekeep(void) {
     /* Do not enqueue another set of star invalidations while the previous
      * frame is still flushing, especially during cold-start USB activity. */
+#ifndef PHENOM_LCD_SM62_ENABLE
     sm62_stars_update(&stars);
+#endif
     update_layer(false);
     update_language(false);
     update_time(false);
