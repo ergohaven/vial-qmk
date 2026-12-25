@@ -46,5 +46,7 @@ def scenarios():
         'default-transition': 'S\n' + first + 'W\nS\n' + snapshot(identity=2, active=False, name=b'Default') + 'W\n',
         'manual-key-and-encoders': 'S\nR\nV\nK\n',
         'volume-precedence': 'S\nK\nG\n' + first + 'Z\n',
+        'encoder-layer-wake': 'S\nB\n',
+        'encoder-layer-queue-and-volume': 'S\nL\n',
         'lcd-near-timeout': 'S\nT\n' + first + 'W\nY\n',
     }

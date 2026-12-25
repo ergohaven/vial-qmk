@@ -41,8 +41,10 @@ to fail, and requires a positive executed-check count for every scenario.
 Scenarios cover semantic transitions and identical replay, content-only changes,
 keepalive, legacy packets, disabled/manual-off precedence, deactivate/expiry and
 same-identity reconnect, Default transition, manual key/non-volume/volume encoder
-controls, volume overlay precedence and the near-expired LCD timer. Current
-expected result: 9 scenarios / 27 checks, plus empty-input rejection.
+controls, volume overlay precedence, encoder layer changes after LCD timeout
+and the near-expired LCD timer. The encoder scenario injects the layer result
+between the pre-processing hook and housekeeping, including queued detents.
+The runner also checks that empty input fails.
 
 These are native source-backed regressions, not physical USB/panel tests.
 Clock, hardware, storage, physical event timestamps and HID transport boundaries

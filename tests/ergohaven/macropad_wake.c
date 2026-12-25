@@ -127,6 +127,50 @@ int main(void){
    assert(screen_state==SCREEN_LAYOUT);assert(physical_time==physical);assert(matrix_time==matrix);checks++;
    now+=500;display_housekeeping_task();assert(screen_state==SCREEN_HOME);checks++;
    now+=2000;display_housekeeping_task();assert(screen_state==SCREEN_OFF);checks++;
+  }else if(cmd=='B'){
+   lcd_timeout=3000;clock_delay=1000;now+=3100;
+   display_housekeeping_task();assert(screen_state==SCREEN_OFF);
+   display_process_encoder_event(0,true,LAYER_NEXT);layer_state=2;physical_time=now;
+   display_housekeeping_task();assert(screen_state==SCREEN_LAYOUT);assert(prev_layer==1);checks++;
+  }else if(cmd=='L'){
+   lcd_timeout=3000;clock_delay=1000;now+=3100;
+   display_housekeeping_task();assert(screen_state==SCREEN_OFF);
+   display_process_encoder_event(0,true,KC_AUDIO_VOL_UP);physical_time=now;
+   layer_state=4;display_housekeeping_task();assert(screen_state==SCREEN_VOLUME);checks++;
+   now+=301;display_housekeeping_task();
+   assert(screen_state==SCREEN_OFF);checks++;
+   enabled=false;
+   display_process_encoder_event(0,true,TO(1));layer_state=2;display_housekeeping_task();
+   enabled=true;display_housekeeping_task();assert(screen_state==SCREEN_OFF);checks++;
+   // A queued round trip leaves the visible layer unchanged.
+   display_process_encoder_event(0,true,TO(2));layer_state=4;
+   display_process_encoder_event(0,false,TO(1));layer_state=2;display_housekeeping_task();
+   assert(screen_state==SCREEN_OFF);checks++;
+   // An ordinary turn must not arm a later, unrelated layer change.
+   display_process_encoder_event(0,false,KC_M);physical_time=now;display_housekeeping_task();
+   assert(screen_state==SCREEN_OFF);checks++;
+   display_process_encoder_event(0,false,KC_M);layer_state=1;
+   display_housekeeping_task();assert(screen_state==SCREEN_OFF);checks++;
+   // The encoder hook runs before the mapping, housekeeping after the queue.
+   display_process_encoder_event(0,true,KC_M);
+   display_process_encoder_event(0,true,LAYER_NEXT);layer_state=2;physical_time=now;
+   display_process_encoder_event(0,true,LAYER_NEXT);layer_state=4;
+   display_housekeeping_task();
+   assert(screen_state==SCREEN_LAYOUT);assert(prev_layer==2);checks++;
+   now+=501;display_housekeeping_task();assert(screen_state==SCREEN_LAYOUT);checks++;
+   now+=500;display_housekeeping_task();assert(screen_state==SCREEN_HOME);checks++;
+   now+=2000;display_housekeeping_task();assert(screen_state==SCREEN_OFF);checks++;
+   display_process_encoder_event(0,false,LAYER_PREV);layer_state=2;
+   display_process_encoder_event(0,false,KC_AUDIO_VOL_DOWN);physical_time=now;display_housekeeping_task();
+   assert(screen_state==SCREEN_VOLUME);checks++;
+   now+=301;display_housekeeping_task();
+   assert(screen_state==SCREEN_LAYOUT);assert(prev_layer==1);checks++;
+   now+=3100;display_housekeeping_task();assert(screen_state==SCREEN_OFF);
+   display_process_encoder_event(0,true,KC_AUDIO_VOL_UP);display_housekeeping_task();
+   display_process_encoder_event(0,false,TO(0));layer_state=1;physical_time=now;
+   display_housekeeping_task();assert(screen_state==SCREEN_VOLUME);checks++;
+   now+=301;display_housekeeping_task();
+   assert(screen_state==SCREEN_LAYOUT);assert(prev_layer==0);checks++;
   }else if(cmd=='O'){
    screen_state=change_screen_state=SCREEN_OFF;
   }else if(cmd=='F'){

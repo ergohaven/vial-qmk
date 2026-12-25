@@ -42,6 +42,7 @@ typedef enum {
 static screen_t screen_state        = SCREEN_OFF;
 static screen_t change_screen_state = SCREEN_OFF;
 static screen_t volume_return_state = SCREEN_HOME;
+static uint8_t  layer_before_encoder = UINT8_MAX;
 
 eh_screen_t current_screen;
 
@@ -137,8 +138,18 @@ void display_process_encoder_event(uint8_t index, bool clockwise, uint16_t keyco
         screen_layout_process_encoder_event(index, clockwise);
     }
 
-    // Encoder movement is user input, but it does not change the current
-    // display mode. Volume keycodes temporarily open the volume screen and
+    // This hook runs before QMK applies the mapping. Keep the first layer
+    // across queued detents until housekeeping can observe the result.
+    bool layer_action = keycode == LAYER_NEXT || keycode == LAYER_PREV ||
+                        IS_QK_TO(keycode) || IS_QK_TOGGLE_LAYER(keycode) ||
+                        IS_QK_DEF_LAYER(keycode) || IS_QK_PERSISTENT_DEF_LAYER(keycode) ||
+                        IS_QK_ONE_SHOT_LAYER(keycode) || IS_QK_LAYER_TAP_TOGGLE(keycode);
+    bool layout_asleep = screen_state == SCREEN_OFF || (screen_state == SCREEN_VOLUME && volume_return_state == SCREEN_OFF);
+    if (layout_asleep && layer_before_encoder == UINT8_MAX && layer_action && is_display_enabled()) {
+        layer_before_encoder = get_current_layer();
+    }
+
+    // Volume keycodes temporarily open the volume screen and
     // then return to the screen from which the encoder was turned.
     // Without a synchronized host value, keep the current screen. This only
     // controls the overlay; the encoder's USB volume action is unchanged.
@@ -189,6 +200,8 @@ void display_init_screens_kb(void) {
 }
 
 void display_housekeeping_task(void) {
+    uint8_t encoder_start = layer_before_encoder;
+    layer_before_encoder = UINT8_MAX;
     if (!is_display_enabled()) return;
 
     // QMK updates this timestamp whenever the physical matrix changes. It is
@@ -216,10 +229,16 @@ void display_housekeeping_task(void) {
 
     static uint8_t prev_layer = 0;
     uint8_t        layer      = get_current_layer();
-    if (layer != prev_layer) {
+    bool encoder_changed_layer = encoder_start != UINT8_MAX && layer != encoder_start;
+    if (layer != prev_layer || encoder_changed_layer) {
         prev_layer               = layer;
         last_user_activity_timer = timer_read32();
-        if (screen_state != SCREEN_OFF) change_screen_state = SCREEN_LAYOUT;
+        // Let a volume overlay finish, even if it opened on the next detent.
+        if (screen_state == SCREEN_VOLUME && volume_return_state == SCREEN_OFF) {
+            if (encoder_changed_layer) volume_return_state = SCREEN_LAYOUT;
+        } else if (screen_state != SCREEN_OFF || encoder_changed_layer) {
+            change_screen_state = SCREEN_LAYOUT;
+        }
     }
 
     uint32_t user_activity_elapsed = timer_elapsed32(last_user_activity_timer);

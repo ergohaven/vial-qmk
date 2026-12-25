@@ -17,6 +17,8 @@ SCREEN_STATE
 static uint32_t now=100;
 static uint32_t timer_read32(void){return now;}
 static uint32_t timer_elapsed32(uint32_t t){return now-t;}
+enum { LAYER_NEXT = QK_KB + 5, LAYER_PREV };
+static bool is_display_enabled(void){return true;}
 static bool volume_live=true;
 static bool is_hid_volume_active(void){return volume_live;}
 typedef struct {void (*init)(void);void (*load)(void);void (*housekeep)(void);} eh_screen_t;
