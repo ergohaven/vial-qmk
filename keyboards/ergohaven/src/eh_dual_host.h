@@ -76,10 +76,8 @@
 // How long a master waits with the transport dead before it concludes "I am in
 // a master/master deadlock" and resolves by preference. Must be comfortably
 // longer than any transient a healthy pair recovers from on its own (slow boot
-// handshake, brief cable blink) so it is never demoted. phenom_mini raises
-// SPLIT_USB_TIMEOUT to 5000 for slow USB host enumeration from split-cable VBUS
-// backfeed; that stretches host enumeration, not this master<->slave window, so
-// the debounce is unchanged.
+// handshake, brief cable blink) so it is never demoted. Boards with slow USB
+// detection can extend this to cover a peer rebooting into the slave role.
 #ifndef EH_RESOLVE_DEBOUNCE_MS
 #define EH_RESOLVE_DEBOUNCE_MS 3000u
 #endif

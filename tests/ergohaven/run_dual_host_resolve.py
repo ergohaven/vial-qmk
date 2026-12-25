@@ -14,7 +14,8 @@ then asserts the arbitration state machine:
     and block demotion once the transport goes dead (an earlier link_was_up
     gate did exactly that and broke the master swap in hardware);
   * the debounce window is respected (no demote inside the window);
-  * a healthy link never demotes; a slave is a no-op.
+  * a healthy link never demotes; a slave is a no-op;
+  * Mini runtime demotion needs a fresh ping to disarm the watchdog.
 
 Part 2 covers the sm62 swap-confirm / failed-swap recovery (EH_SWAP_CONFIRM,
 SM62_HOTPLUG_REDESIGN.md). The old EH_DUAL_HOST_HOST_GUARD boot latch is GONE
@@ -55,12 +56,8 @@ pre = r"""
 #include <stdio.h>
 #include <assert.h>
 
-/* Constants mirrored from keyboards/ergohaven/src/eh_dual_host.h */
-#define EH_DUAL_HOST_PREF_BIT   28u
-#define EH_DUAL_HOST_PREF_MASK  (1u << EH_DUAL_HOST_PREF_BIT)
-#define EH_DUAL_HOST_PREF_LEFT  0u
-#define EH_DUAL_HOST_PREF_RIGHT 1u
-#define EH_RESOLVE_DEBOUNCE_MS  3000u
+#include "keyboards/ergohaven/phenom_mini/rev1/config.h"
+#include "keyboards/ergohaven/src/eh_dual_host.h"
 
 #define dprintln(...) ((void)0)
 
@@ -82,8 +79,37 @@ bool is_keyboard_master(void){ return master; }
 bool is_transport_connected(void){ return connected; }
 bool is_keyboard_left(void){ return left_half; }
 uint32_t via_get_layout_options(void){ return layout_word; }
-static void eh_dual_host_become_slave(void){ demoted = true; }
+typedef uint8_t matrix_row_t;
+static struct { bool watchdog_pinged; } shared, *const split_shmem = &shared;
+static bool split_watchdog_done, reset;
+static uint32_t split_watchdog_started;
+#define PUT_WATCHDOG 1
+static unsigned writes;
+bool transport_write(int id, const void *data, unsigned size){
+    assert(id == PUT_WATCHDOG && size == sizeof(bool));
+    shared.watchdog_pinged = *(const bool *)data;
+    ++writes;
+    return true;
+}
+void mcu_reset(void){ reset = true; }
+void clear_keyboard(void){}
+void wait_ms(unsigned ms){ now += ms; }
+void split_role_set_master(bool value){ master = value; }
+void usb_disconnect(void){}
+void soft_serial_target_thread_start(void){
+    assert(!shared.watchdog_pinged); /* no stale ping when the receiver starts */
+    demoted = true;
+}
 """
+
+split = "quantum/split_common/split_util.c"
+pre += body(split, "void split_watchdog_init(")
+pre += body(split, "void split_watchdog_update(")
+pre += body(split, "void split_watchdog_task(")
+pre += body(split, "bool split_watchdog_check(")
+pre += body("quantum/split_common/transactions.c", "bool watchdog_handlers_master(")
+pre += body("quantum/split_common/transactions.c", "void watchdog_handlers_slave(")
+pre += body(SRC, "void eh_dual_host_become_slave(")
 
 prod = "".join(
     body(SRC, sig)
@@ -158,6 +184,56 @@ int main(void){
     eh_dual_host_resolve_role();
     assert(!demoted && resolve_start == 0);
 
+    /* The outgoing right master last sent PUT_WATCHDOG=true. The first
+       slave scan must not mistake that local copy for a new peer ping. */
+    for (int ping = 0; ping <= 1; ++ping) {
+        left_half = false; master = true; reset = false;
+        connected = true; split_watchdog_done = false;
+        assert(watchdog_handlers_master(NULL, NULL));
+        assert(shared.watchdog_pinged && split_watchdog_done);
+        eh_dual_host_become_slave();
+        assert(!master);
+        watchdog_handlers_slave(NULL, NULL);
+        /* The peer defers reset by 100 ms before its USB detection window. */
+        now += 101 + SPLIT_USB_TIMEOUT;
+        split_watchdog_task();
+        assert(!reset);
+        now = split_watchdog_started + SPLIT_WATCHDOG_TIMEOUT;
+        split_watchdog_task();
+        assert(!reset);
+        if (ping) shared.watchdog_pinged = true;
+        watchdog_handlers_slave(NULL, NULL);
+        ++now;
+        split_watchdog_task();
+        assert(reset == !ping);
+    }
+    /* A short peer reboot may leave the master's link marked connected. */
+    master = true; connected = true; split_watchdog_done = false;
+    assert(watchdog_handlers_master(NULL, NULL));
+    unsigned before = writes;
+    shared.watchdog_pinged = false;
+    now += 499;
+    assert(watchdog_handlers_master(NULL, NULL));
+    assert(writes == before);
+    ++now;
+    assert(watchdog_handlers_master(NULL, NULL));
+    assert(writes == before + 1 && shared.watchdog_pinged);
+
+    /* Right recovered on USB but left is still in its USB detection loop.
+       Allow left to return as a slave before yielding to its preference. */
+    left_half = false; layout_word = 0; connected = false;
+    demoted = false; resolve_start = 0;
+    eh_dual_host_resolve_role();
+    now += SPLIT_USB_TIMEOUT + 101;
+    eh_dual_host_resolve_role();
+    assert(master && !demoted);
+    connected = true;
+    now += EH_RESOLVE_DEBOUNCE_MS;
+    eh_dual_host_resolve_role();
+    assert(master && !demoted && resolve_start == 0);
+
+    puts("PASS runtime demotion requires a fresh peer watchdog ping");
+
     puts("PASS dual-host role resolution: pref picks one master; deadlock demotes non-preferred; boot transient does not block resolve (regression); debounce respected; healthy link + slave no-op");
     return 0;
 }
@@ -166,7 +242,7 @@ int main(void){
 c = O / "dual_host_resolve.c"
 c.write_text(pre + prod + main)
 exe = O / "dual_host_resolve"
-cmd = ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+cmd = ["gcc", "-I", str(R), "-std=gnu11", "-Wall", "-Wextra", "-Werror",
        "-Wno-unused-parameter", "-fsanitize=undefined", str(c), "-o", str(exe)]
 p = subprocess.run(cmd, capture_output=True, text=True)
 (O / "build.log").write_text(p.stdout + p.stderr)
