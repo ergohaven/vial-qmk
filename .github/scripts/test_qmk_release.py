@@ -177,8 +177,10 @@ class ReleasePublication(unittest.TestCase):
     def test_10_notes_readme_and_downloads(self):
         path = 'keyboards/ergohaven/changelog_ru.md'
         text = (ROOT / path).read_text()
-        self.assertTrue(text.startswith('## 1.0\n'))
-        notes, history = text.split('## 4.2.0\n', 1)
+        # Check the 1.0 entry independently of newer release notes above it.
+        headings = list(re.finditer(r'^## 1\.0\n', text, re.MULTILINE))
+        self.assertEqual(len(headings), 1)
+        notes, history = text[headings[0].start():].split('## 4.2.0\n', 1)
         original = subprocess.check_output(
             ['git', 'show', 'e41deee209235232e81ac86a3e92e1626492ec0c:' + path], cwd=ROOT)
         self.assertEqual(('## 4.2.0\n' + history).encode(), original)
