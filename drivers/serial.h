@@ -29,6 +29,12 @@ void soft_serial_target_init(void);
 // driver; used for runtime split role switches (dual-host arbitration).
 void soft_serial_target_thread_start(void);
 
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+// Full-duplex disconnected initiators announce the preferred USB master.
+void soft_serial_dual_host_announce(bool left);
+bool soft_serial_dual_host_peer_announced(bool peer_left);
+#endif
+
 bool soft_serial_transaction(int sstd_index);
 
 #ifdef SERIAL_DEBUG

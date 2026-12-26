@@ -59,6 +59,35 @@ void soft_serial_initiator_init(void) {
     serial_transport_driver_master_init();
 }
 
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+_Static_assert(NUM_TOTAL_TRANSACTIONS < 0x80, "Dual-host announcements must be outside the transaction and handshake range");
+static const uint8_t dual_host_announcement[2][4] = {
+    {0xFE, 0xB7, 0xD5, 0xE9}, // right
+    {0xFE, 0xB7, 0xD5, 0xC6}, // left
+};
+
+void soft_serial_dual_host_announce(bool left) {
+    (void)serial_transport_send(dual_host_announcement[left], sizeof(dual_host_announcement[left]));
+}
+
+bool soft_serial_dual_host_peer_announced(bool peer_left) {
+    // Called only outside normal transactions by the non-preferred initiator.
+    // Don't consume a partial frame. Skip possible leftover bytes at the front
+    // of the joined eight-byte PIO RX FIFO without adding a receive timeout.
+    uint8_t window[4];
+    if (!serial_transport_try_receive(window, sizeof(window))) return false;
+    const uint8_t *expected = dual_host_announcement[peer_left];
+    for (unsigned offset = 0;; ++offset) {
+        if (window[0] == expected[0] && window[1] == expected[1] && window[2] == expected[2] && window[3] == expected[3]) return true;
+        if (offset == 4) return false;
+        window[0] = window[1];
+        window[1] = window[2];
+        window[2] = window[3];
+        if (!serial_transport_try_receive(&window[3], 1)) return false;
+    }
+}
+#endif
+
 /**
  * @brief React to transactions started by the master.
  */

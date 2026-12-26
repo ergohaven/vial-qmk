@@ -288,6 +288,20 @@ static inline bool receive_impl(uint8_t* destination, const size_t size, sysinte
     return read == size;
 }
 
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+bool serial_transport_try_receive(uint8_t *destination, size_t size) {
+    osalSysLock();
+    const bool ready = pio_sm_get_rx_fifo_level(pio, rx_state_machine) >= size;
+    if (ready) {
+        for (size_t read = 0; read < size; ++read) {
+            destination[read] = *((uint8_t*)&pio->rxf[rx_state_machine] + 3U);
+        }
+    }
+    osalSysUnlock();
+    return ready;
+}
+#endif
+
 /**
  * @brief  Blocking receive of size * bytes with timeout.
  *

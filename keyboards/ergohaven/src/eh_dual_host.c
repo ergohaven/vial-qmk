@@ -53,6 +53,10 @@ static uint32_t reset_pending_since;
 // Role-resolution state: timestamp when this master first saw the transport
 // dead (0 = transport healthy, or we are not master). See eh_dual_host_task().
 static uint32_t resolve_start;
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+#    define EH_DUAL_HOST_ANNOUNCE_INTERVAL_MS 200u
+static uint32_t last_announcement;
+#endif
 
 #ifdef EH_SWAP_CONFIRM
 // Swap confirmation + failed-swap recovery (SM62_HOTPLUG_REDESIGN.md §4.2-4.3).
@@ -260,12 +264,10 @@ static bool eh_dual_host_is_preferred(void) {
  * Deterministic master/master deadlock resolution.
  *
  * When both halves boot into live hosts they both come up as master and the
- * split link dead-locks: the transport never connects. Rather than exchange
- * arbitration frames (which collide with the master transport on the same
- * wire), each half locally checks the persisted preference after a debounce
- * longer than the transport connect window. The preferred half keeps master;
- * the other demotes to slave at runtime. A healthy master/slave pair reconnects
- * well inside the debounce and never demotes.
+ * split link dead-locks: neither initiator gets a normal target reply. The
+ * persisted preference breaks the tie once the debounce expires. Full-duplex
+ * boards with the peer guard also require an announcement from the preferred
+ * initiator; a failed connection by itself is not evidence of a second master.
  */
 static void eh_dual_host_resolve_role(void) {
     if (!is_keyboard_master()) {
@@ -283,11 +285,27 @@ static void eh_dual_host_resolve_role(void) {
     }
     if (resolve_start == 0) {
         resolve_start = timer_read32();
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+        last_announcement = resolve_start;
+#endif
         return;
     }
     if (timer_elapsed32(resolve_start) < EH_RESOLVE_DEBOUNCE_MS) {
         return;
     }
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+    if (eh_dual_host_is_preferred()) {
+        // A live preferred initiator can reach the other RX line even when
+        // neither half is running the ordinary target responder yet.
+        if (timer_elapsed32(last_announcement) >= EH_DUAL_HOST_ANNOUNCE_INTERVAL_MS) {
+            last_announcement = timer_read32();
+            soft_serial_dual_host_announce(is_keyboard_left());
+        }
+    } else if (soft_serial_dual_host_peer_announced(!is_keyboard_left())) {
+        resolve_start = 0;
+        eh_dual_host_become_slave();
+    }
+#else
     resolve_start = 0;
     if (eh_dual_host_is_preferred()) {
         dprintln("EH dual-host: preferred master, keeping role");
@@ -299,6 +317,7 @@ static void eh_dual_host_resolve_role(void) {
         // next boot re-resolves — no permanent lockout.
         eh_dual_host_become_slave();
     }
+#endif
 }
 
 #ifndef EH_DUAL_HOST_KEYMAP_PULL

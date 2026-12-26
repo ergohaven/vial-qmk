@@ -14,14 +14,14 @@
  *
  *  - Deterministic role resolution: when both halves boot as master (both
  *    plugged into live hosts) the split link dead-locks and the transport
- *    stays disconnected. Rather than exchanging arbitration frames — which
- *    collide with the master transport on the same wire — each half locally
+ *    stays disconnected. Each half locally
  *    compares its persisted "preferred master" bit against its own handedness
  *    (SPLIT_HAND_PIN / GP29). After a debounce longer than the transport
  *    connect window the preferred half keeps master and the other demotes to
  *    slave at runtime (usb_disconnect + slave serial thread), exactly like the
- *    classic QMK slave. Deterministic: no frames, no races; both halves read
- *    the same shared bit and converge on the same answer.
+ *    classic QMK slave. Both halves read the same preference. On full-duplex
+ *    boards with EH_DUAL_HOST_REQUIRE_PEER the preferred initiator announces
+ *    its side before the other initiator can yield.
  *  - EH_SWAP_MASTER hotkey: persists the other side as preferred, pushes the
  *    dynamic keymap to the peer, then asks the peer to reset into master while
  *    this half steps down to slave at runtime — no reboot on this side. The
@@ -51,8 +51,9 @@
  *  - A Vial-locked peer receives QK_BOOT entries scrubbed during keymap sync
  *    (update_buffer applies the lock scrub), so "Reboot" bindings on the peer
  *    disappear after the first swap.
- *  - A NON-preferred half that boots with its peer completely absent (cable
- *    unplugged / peer unpowered) yields the master role and stops enumerating;
+ *  - Without EH_DUAL_HOST_REQUIRE_PEER, a NON-preferred half that boots with
+ *    its peer completely absent (cable unplugged / peer unpowered) yields the
+ *    master role and stops enumerating;
  *    recovery is to reconnect the peer and power-cycle the yielded half. A
  *    healthy pair whose cable blinks longer than the debounce yields too, but
  *    self-recovers: become_slave() re-arms the split watchdog, both halves reset

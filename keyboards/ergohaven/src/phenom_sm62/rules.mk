@@ -5,6 +5,9 @@ USE_PROCESS_STACKSIZE ?= 0xA80
 SRC += keyboards/ergohaven/sm62/display_input.c
 SPI_DRIVER_REQUIRED = yes
 PHENOM_SRC := keyboards/ergohaven/src
+# Every Phenom rev1 uses the full-duplex PIO transport. A host-connected
+# half only yields when the preferred peer announces itself on that link.
+OPT_DEFS += -DEH_DUAL_HOST_REQUIRE_PEER
 SRC += $(addprefix $(PHENOM_SRC)/,phenom_module_storage.c phenom_module_flash.c phenom_module.c phenom_lcd.c phenom_lcd_platform.c phenom_lcd_runtime.c phenom_lcd_diagnostics.c phenom_sm62/bridge.c)
 LDFLAGS += -Wl,-T,$(PHENOM_SRC)/phenom_module_storage_bounds.ld
 OPT_DEFS += -DPHENOM_LCD_SM62_ENABLE -DPHENOM_LCD_SM62_MODES -DPHENOM_LCD_SM62_INPUT_SERVICE -DPHENOM_LCD_QP_REFRESH

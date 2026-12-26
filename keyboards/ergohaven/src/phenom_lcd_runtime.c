@@ -285,13 +285,16 @@ void phenom_lcd_runtime_task(void) {
     if (!preview_live(&host_preview[side],now)) host_preview[side].active=false;
     brightness_preview_t preview=host_preview[side];
     split_shared_memory_lock();
-    if(!connected || master || !preview_live(&peer_preview,timer_read32())) peer_preview.active=false;
+    // An RPC can publish after the task starts. Sample the clock under the
+    // same lock as its receive timestamp so a fresh packet cannot look expired.
+    const uint32_t peer_now=timer_read32();
+    if(!connected || master || !preview_live(&peer_preview,peer_now)) peer_preview.active=false;
     if(!master) preview=peer_preview;
     if(!connected) {sent_view_valid=false;peer_view_valid=false;}
-    if(!master && connected && peer_view_valid && now-peer_view_received<=2000u) {view=peer_view;valid=true;}
+    if(!master && connected && peer_view_valid && peer_now-peer_view_received<=2000u) {view=peer_view;valid=true;}
 #ifdef PHENOM_LCD_SM62_MODES
     if(!connected) {peer_media_valid=false;media_rx_parts=0;}
-    if(!master && connected && peer_media_valid && now-peer_media_received<=2000u) media=peer_media;
+    if(!master && connected && peer_media_valid && peer_now-peer_media_received<=2000u) media=peer_media;
 #endif
     split_shared_memory_unlock();
     if(master) {

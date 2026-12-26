@@ -14,6 +14,11 @@
  */
 void serial_transport_driver_clear(void);
 
+#ifdef EH_DUAL_HOST_REQUIRE_PEER
+// Consume exactly size bytes only if already in the RX FIFO; never wait.
+bool serial_transport_try_receive(uint8_t *destination, size_t size);
+#endif
+
 /**
  * @brief Driver specific initialization on the slave half.
  */
