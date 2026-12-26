@@ -5,6 +5,7 @@
 #include "display.h"
 #include "hid.h"
 #include "src/display/eh_display.h"
+#include "src/display/eh_calc_mode.h"
 #include "src/eh_settings.h"
 #include "sm62_effect_config.h"
 #include "sm62_settings.h"
@@ -27,7 +28,7 @@ extern bool sm62_keymap_visual_active(void);
 extern bool sm62_keymap_observe_matrix(void);
 #endif
 
-typedef enum { SM62_SCREEN_CLOCK, SM62_SCREEN_PLAYER, SM62_SCREEN_KEYMAP, SM62_SCREEN_ORBIT } sm62_screen_t;
+typedef enum { SM62_SCREEN_CLOCK, SM62_SCREEN_PLAYER, SM62_SCREEN_KEYMAP, SM62_SCREEN_ORBIT, SM62_SCREEN_OFF, SM62_SCREEN_CALC } sm62_screen_t;
 static sm62_screen_t active_screen = SM62_SCREEN_CLOCK;
 static eh_screen_t current_screen;
 static bool orbit_initialized;
@@ -37,7 +38,7 @@ uint8_t sm62_diag_screen(void) {
 #if defined(SM62_DUALCORE_RENDER)
     if (!sm62_render_is_owner()) return sm62_render_screen();
 #endif
-    return screens_were_off || sm62_local_screens_off() ? 4 : (uint8_t)active_screen;
+    return screens_were_off || sm62_local_screens_off() ? SM62_SCREEN_OFF : (uint8_t)active_screen;
 }
 #if SM62_FAST_RETURN
 static uint32_t local_activity_at;
@@ -159,6 +160,8 @@ void display_housekeeping_task(void) {
                     settings->mode == 3 ? SM62_SCREEN_KEYMAP : SM62_SCREEN_CLOCK;
     }
 
+    if (eh_calc_mode_active()) requested = SM62_SCREEN_CALC;
+
     if (requested != active_screen) {
         active_screen = requested;
 #if SM62_FAST_RETURN
@@ -184,6 +187,17 @@ void display_housekeeping_task(void) {
                 if (settings->mode != 2) sm62_orbit_restart();
                 current_screen = eh_screen_orbit;
                 break;
+            case SM62_SCREEN_CALC: {
+                static bool initialized;
+                if (!initialized) {
+                    eh_screen_calc.init();
+                    initialized = true;
+                }
+                current_screen = eh_screen_calc;
+                break;
+            }
+            case SM62_SCREEN_OFF: // Diagnostics only; never requested as a view.
+                return;
         }
         current_screen.load();
         if (screens_were_off) {

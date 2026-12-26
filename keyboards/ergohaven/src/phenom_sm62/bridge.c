@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef EH_CALCULATOR_ENABLE
+#    include "../display/eh_calc_mode.h"
+#endif
 #include "bridge.h"
 #include "../phenom_lcd.h"
 #include "../phenom_module_storage.h"
@@ -32,16 +35,26 @@ static struct {
     uint16_t hold;
 } options = {.date=true,.language=true,.layer=true,.left=true};
 static uint8_t active_mode = UINT8_MAX;
-static bool ready[4], layout_entry, layout_painted;
-static uint8_t view_rotation[4] = {UINT8_MAX,UINT8_MAX,UINT8_MAX,UINT8_MAX};
+#ifdef EH_CALCULATOR_ENABLE
+enum { PHENOM_CALC = PHENOM_LAYOUT + 1, SCENE_COUNT };
+#else
+enum { SCENE_COUNT = PHENOM_LAYOUT + 1 };
+#endif
+static bool ready[SCENE_COUNT], layout_entry, layout_painted;
+static uint8_t view_rotation[SCENE_COUNT] = {[0 ... SCENE_COUNT - 1] = UINT8_MAX};
 static uint32_t activity_at, layout_painted_at, player_tick;
 static bool activity_valid, local_activity_seen;
 static bool player_tick_valid;
 static bool scene_date = true, scene_language = true, scene_left = true, scene_layer = true, scene_cyrillic;
 static phenom_sm62_player_snapshot_t desired_media, scene_media;
 static bool media_changed;
-static lv_obj_t *shown, *views[4];
-static const eh_screen_t *const screens[] = {&eh_screen_clock,&eh_screen_player,NULL,&eh_screen_keymap};
+static lv_obj_t *shown, *views[SCENE_COUNT];
+static const eh_screen_t *const screens[SCENE_COUNT] = {
+    [PHENOM_CLOCK] = &eh_screen_clock, [PHENOM_PLAYER] = &eh_screen_player, [PHENOM_LAYOUT] = &eh_screen_keymap,
+#ifdef EH_CALCULATOR_ENABLE
+    [PHENOM_CALC] = &eh_screen_calc,
+#endif
+};
 
 void phenom_lcd_set_display_settings(const uint8_t *settings, bool left) {
     if (!settings) return;
@@ -105,6 +118,9 @@ void phenom_sm62_poll(uint32_t now) {
 }
 
 static uint8_t requested_mode(uint32_t now) {
+#ifdef EH_CALCULATOR_ENABLE
+    if (eh_calc_mode_active()) return PHENOM_CALC;
+#endif
     uint32_t idle = now - activity_at;
     bool showing_layout = active_mode == PHENOM_LAYOUT;
     if ((options.layout || options.mode == PHENOM_LAYOUT) &&
@@ -120,6 +136,9 @@ bool phenom_sm62_modes_due(uint32_t now) {
         scene_date != options.date || scene_language != options.language ||
         scene_layer != options.layer || scene_left != options.left || scene_cyrillic != options.cyrillic) return true;
     switch (active_mode) {
+#ifdef EH_CALCULATOR_ENABLE
+        case PHENOM_CALC: return eh_screen_calc_due();
+#endif
         case PHENOM_LAYOUT: return phenom_sm62_layout_due(now);
         case PHENOM_PLAYER:
             return media_changed || phenom_sm62_player_due(now) ||

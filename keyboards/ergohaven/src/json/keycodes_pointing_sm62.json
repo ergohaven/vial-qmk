@@ -2,7 +2,7 @@
 ,{"name": "EH_RSRV3", "shortName": "", "title": "Not using"}
 ,{"name": "EH_RSRV4", "shortName": "", "title": "Not using"}
 ,{"name": "EH_SWAP_MASTER", "shortName": "Swap\nHost", "title": "Swap master half (dual host)"}
-,{"name": "EH_RSRV6", "shortName": "", "title": "Not using"}
+,{"name": "EH_CALC", "shortName": "Calc", "title": "On-device calculator"}
 ,{"name": "EH_RSRV7", "shortName": "", "title": "Not using"}
 ,{"name": "EH_LED_BL", "shortName": "Tg Led\nBlinks", "title": "Enable/disable special protocol for Ergohaven Trackball Mini with led blinking"}
 ,{"name": "EH_SNP", "shortName": "Sniper\nmode", "title": "Sniper mode for trackball / touchpad"}

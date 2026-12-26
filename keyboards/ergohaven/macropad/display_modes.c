@@ -9,6 +9,7 @@
 #include "ergohaven.h"
 #include "src/display/eh_symbols.h"
 #include "src/display/eh_display.h"
+#include "src/display/eh_calc_mode.h"
 
 extern const eh_screen_t eh_screen_layout;
 void screen_layout_process_keyevent(uint8_t row, uint8_t col, bool pressed);
@@ -37,6 +38,7 @@ typedef enum {
     SCREEN_LAYOUT,
     SCREEN_VOLUME,
     SCREEN_HOME,
+    SCREEN_CALC,
 } screen_t;
 
 static screen_t screen_state        = SCREEN_OFF;
@@ -71,6 +73,16 @@ static void apply_screen_state(void) {
             current_screen = eh_screen_volume;
             display_turn_on();
             break;
+        case SCREEN_CALC: {
+            static bool initialized;
+            if (!initialized) {
+                eh_screen_calc.init();
+                initialized = true;
+            }
+            current_screen = eh_screen_calc;
+            display_turn_on();
+            break;
+        }
         case SCREEN_OFF:
             display_turn_off();
             return;
@@ -94,6 +106,7 @@ void display_process_matrix_press(void) {
     if (!is_display_enabled()) return;
     last_matrix_activity_trigger();
     last_user_activity_timer = timer_read32();
+    if (eh_calc_mode_active()) return;
     change_screen_state      = SCREEN_LAYOUT;
     screen_timer             = last_user_activity_timer;
     apply_screen_state();
@@ -198,6 +211,18 @@ void display_housekeeping_task(void) {
     bool     matrix_changed  = matrix_activity != handled_matrix_activity;
     if (matrix_changed) handled_matrix_activity = matrix_activity;
 
+    if (eh_calc_mode_active()) {
+        change_screen_state = SCREEN_CALC;
+        apply_screen_state();
+        current_screen.housekeep();
+        return;
+    }
+    if (screen_state == SCREEN_CALC) {
+        last_user_activity_timer = timer_read32();
+        change_screen_state = SCREEN_LAYOUT;
+        apply_screen_state();
+    }
+
     // The normal key callback wakes synchronously. Keep the global matrix
     // timestamp as an independent fallback for events consumed before
     // pre_process_record_kb (or any future special matrix event).
@@ -274,6 +299,7 @@ void display_housekeeping_task(void) {
                 break;
 
             case SCREEN_OFF:
+            case SCREEN_CALC:
                 break;
         }
     }

@@ -1,4 +1,5 @@
 MCU = RP2040
+include keyboards/ergohaven/src/display/eh_calc.mk
 BOARD = GENERIC_RP_RP2040
 BOOTLOADER = rp2040
 # Production PCB has 4 MiB, not the Pico prototype's default 2 MiB.

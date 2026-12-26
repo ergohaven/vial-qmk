@@ -1,4 +1,7 @@
 #include "ergohaven.h"
+#ifdef EH_CALCULATOR_ENABLE
+#    include "src/display/eh_calc_mode.h"
+#endif
 #include "src/eh_settings.h"
 #include "src/eh_ruen.h"
 #include "src/oled/eh_oled.h"
@@ -152,6 +155,9 @@ void vial_get_unlock_combo_coords(uint8_t *rows, uint8_t *cols, size_t count) {
 #endif
 
 bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
+#ifdef EH_CALCULATOR_ENABLE
+    if (eh_calc_capture(keycode, record->event)) return false;
+#endif
 #ifdef EH_DUAL_HOST_ENABLE
     // Intercept before the Entropy app-layout override below: that system
     // rewrites record->keycode for physical keys it knows, which would hide
@@ -299,6 +305,9 @@ bool process_record_kb(uint16_t keycode, keyrecord_t* record) {
 #else
         hid_app_layout_process_keyevent(record->event.key.row, record->event.key.col, record->event.pressed)) return false;
 #endif
+#endif
+#ifdef EH_CALCULATOR_ENABLE
+    if (eh_calc_toggle_key(keycode, record->event)) return false;
 #endif
     // Some Vial keymaps need to consume keyboard-range user slots before shared
     // Ergohaven handlers see them.
@@ -579,6 +588,9 @@ void keyboard_post_init_kb(void) {
     keyboard_post_init_rgb();
 #endif
     keyboard_post_init_hid();
+#ifdef EH_CALCULATOR_ENABLE
+    eh_calc_mode_init();
+#endif
     keyboard_post_init_user();
 #ifdef EH_SYNC_LED_COLORS
     transaction_register_rpc(RPC_SYNC_LED_COLORS, sync_led_colors_rpc);
@@ -616,6 +628,9 @@ layer_state_t layer_state_set_kb(layer_state_t state) {
 }
 
 void housekeeping_task_kb(void) {
+#ifdef EH_CALCULATOR_ENABLE
+    eh_calc_mode_task();
+#endif
 #ifdef CONSOLE_ENABLE
     {
         static uint32_t t0 = 0;
@@ -727,6 +742,9 @@ void housekeeping_task_kb(void) {
 }
 
 void suspend_power_down_kb(void) {
+#ifdef EH_CALCULATOR_ENABLE
+    eh_calc_mode_exit();
+#endif
 #ifdef EH_HAS_DISPLAY
     display_turn_off();
 #endif

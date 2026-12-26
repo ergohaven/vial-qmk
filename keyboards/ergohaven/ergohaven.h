@@ -72,6 +72,9 @@ enum custom_keycodes {
     EH_RSRV5,
     EH_RSRV6,
     EH_RSRV7,
+#ifdef EH_CALCULATOR_ENABLE
+    EH_CALC = EH_RSRV6, // Previously unassigned Vial slot 55 (0x7E37).
+#endif
 
 #ifdef EH_DUAL_HOST_ENABLE
     // Keep the existing wire value unless the board already uses that slot.

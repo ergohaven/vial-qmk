@@ -4,6 +4,10 @@
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 enum { PHENOM_CLOCK, PHENOM_PLAYER, PHENOM_ORBIT, PHENOM_LAYOUT };
 extern const eh_screen_t eh_screen_player, eh_screen_orbit, eh_screen_keymap;
+#ifdef EH_CALCULATOR_ENABLE
+extern const eh_screen_t eh_screen_calc;
+bool eh_screen_calc_due(void);
+#endif
 typedef struct {
     char media_title[256], media_artist[32];
     uint32_t media_position_seconds, media_duration_seconds;
