@@ -13,7 +13,7 @@
 
 #include <stddef.h>
 
-#ifdef EH_DUAL_HOST_KEYMAP_PULL
+#if defined(EH_DUAL_HOST_KEYMAP_PULL) || defined(EH_MINI_SWAP_MAGIC)
 #    include "synchronization_util.h"
 #endif
 
@@ -232,18 +232,15 @@ static void eh_dual_host_become_slave(void) {
     // We were master, so split_watchdog_started was never armed (split_post_init
     // only inits it for a boot-time slave). Re-arm with a fresh window, else
     // timer_elapsed32(0) == uptime trips the watchdog and resets us in a loop.
-    // The surviving master's PUT_WATCHDOG ping clears `done` shortly after.
+    // A fresh PUT_WATCHDOG from the new master sets `done`.
     split_watchdog_init();
     split_watchdog_update(false);
-#ifdef EH_SWAP_CONFIRM
-    // Also clear the stale master-phase ping buffer (critic B1): the master phase
-    // leaves split_shmem->watchdog_pinged == true and the slave watchdog handler
-    // re-latches it every scan, so without this the 10 s backstop watchdog would
-    // read "master alive" forever. sm62 swap-confirm only -- phenom/phenom_mini
-    // keep the old behavior and stay byte-identical. The swap-confirm signal is
-    // the keymap completion report, not this flag; this only keeps the backstop honest.
+#    if defined(EH_SWAP_CONFIRM) || defined(SPLIT_WATCHDOG_REPING)
+    // PUT_WATCHDOG also stores our outgoing ping in shared memory. Clear it
+    // before starting the target thread so only a new master's ping can
+    // disarm the watchdog on the first slave scans.
     split_shmem->watchdog_pinged = false;
-#endif
+#    endif
 #endif
     // The yielding half stays powered; it just stops enumerating, exactly like
     // the classic QMK slave. A later promotion would reconnect the bus.
@@ -854,14 +851,18 @@ void matrix_slave_scan_user(void) {
     eh_dual_host_confirm_task();
 #endif
     // Runs on the slave every matrix scan: honour a deferred reset commit.
-#ifdef EH_DUAL_HOST_KEYMAP_PULL
+#if defined(EH_DUAL_HOST_KEYMAP_PULL) || defined(EH_MINI_SWAP_MAGIC)
     split_shared_memory_lock();
 #endif
     bool reset_due = reset_pending && timer_elapsed32(reset_pending_since) > 100;
-#ifdef EH_DUAL_HOST_KEYMAP_PULL
+#if defined(EH_DUAL_HOST_KEYMAP_PULL) || defined(EH_MINI_SWAP_MAGIC)
     split_shared_memory_unlock();
 #endif
     if (reset_due) {
+#ifdef EH_MINI_SWAP_MAGIC
+        extern void phenom_mini_prepare_swap(void);
+        phenom_mini_prepare_swap();
+#endif
         mcu_reset();
     }
 }

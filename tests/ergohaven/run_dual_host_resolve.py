@@ -14,7 +14,9 @@ then asserts the arbitration state machine:
     and block demotion once the transport goes dead (an earlier link_was_up
     gate did exactly that and broke the master swap in hardware);
   * the debounce window is respected (no demote inside the window);
-  * a healthy link never demotes; a slave is a no-op.
+  * a healthy link never demotes; a slave is a no-op;
+  * Mini runtime demotion needs a fresh ping to disarm the watchdog;
+  * only a swap reset grants a second USB attachment attempt.
 
 Part 2 covers the sm62 swap-confirm / failed-swap recovery (EH_SWAP_CONFIRM,
 SM62_HOTPLUG_REDESIGN.md). The old EH_DUAL_HOST_HOST_GUARD boot latch is GONE
@@ -55,12 +57,8 @@ pre = r"""
 #include <stdio.h>
 #include <assert.h>
 
-/* Constants mirrored from keyboards/ergohaven/src/eh_dual_host.h */
-#define EH_DUAL_HOST_PREF_BIT   28u
-#define EH_DUAL_HOST_PREF_MASK  (1u << EH_DUAL_HOST_PREF_BIT)
-#define EH_DUAL_HOST_PREF_LEFT  0u
-#define EH_DUAL_HOST_PREF_RIGHT 1u
-#define EH_RESOLVE_DEBOUNCE_MS  3000u
+#include "keyboards/ergohaven/phenom_mini/rev1/config.h"
+#include "keyboards/ergohaven/src/eh_dual_host.h"
 
 #define dprintln(...) ((void)0)
 
@@ -82,8 +80,58 @@ bool is_keyboard_master(void){ return master; }
 bool is_transport_connected(void){ return connected; }
 bool is_keyboard_left(void){ return left_half; }
 uint32_t via_get_layout_options(void){ return layout_word; }
-static void eh_dual_host_become_slave(void){ demoted = true; }
+typedef uint8_t matrix_row_t;
+static struct { bool watchdog_pinged; } shared, *const split_shmem = &shared;
+static bool split_watchdog_done, reset;
+static uint32_t split_watchdog_started;
+#define PUT_WATCHDOG 1
+static unsigned writes;
+static bool drop_ping;
+bool transport_write(int id, const void *data, unsigned size){
+    assert(id == PUT_WATCHDOG && size == sizeof(bool));
+    if (drop_ping) return false;
+    shared.watchdog_pinged = *(const bool *)data;
+    ++writes;
+    return true;
+}
+void mcu_reset(void){ reset = true; }
+void clear_keyboard(void){}
+void wait_ms(unsigned ms){ now += ms; }
+void split_role_set_master(bool value){ master = value; }
+static unsigned restarts, active_attempt;
+static bool reset_pending;
+static uint32_t reset_pending_since;
+struct { uint32_t scratch[8]; } hw;
+#define watchdog_hw (&hw)
+int USB_DRIVER;
+static bool bus_on, locked;
+static uint32_t ready_at;
+void split_shared_memory_lock(void){ assert(!locked); locked = true; }
+void split_shared_memory_unlock(void){ assert(locked); locked = false; }
+bool usb_connected_state(void){ return bus_on && now >= ready_at && active_attempt == restarts + 1; }
+void usb_disconnect(void){ bus_on = false; }
+void restart_usb_driver(const int *driver){ (void)driver; assert(bus_on); wait_ms(USB_RESTART_DISCONNECT_MS); ++restarts; }
+void soft_serial_target_thread_start(void){
+    assert(!shared.watchdog_pinged); /* no stale ping when the receiver starts */
+    demoted = true;
+}
 """
+
+split = "quantum/split_common/split_util.c"
+pre += body(split, "void split_watchdog_init(")
+pre += body(split, "void split_watchdog_update(")
+pre += body(split, "void split_watchdog_task(")
+pre += body(split, "bool split_watchdog_check(")
+pre += body("quantum/split_common/transactions.c", "bool watchdog_handlers_master(")
+pre += body("quantum/split_common/transactions.c", "void watchdog_handlers_slave(")
+pre += body(SRC, "void eh_dual_host_become_slave(")
+
+mini = "keyboards/ergohaven/phenom_mini/rev1/rev1.c"
+pre += body(mini, "void phenom_mini_prepare_swap(")
+pre += body(mini, "bool phenom_mini_wait_usb(")
+pre += body(mini, "bool is_keyboard_master_impl(")
+pre += body(SRC, "static void dual_host_reset_rpc(")
+pre += body(SRC, "void matrix_slave_scan_user(")
 
 prod = "".join(
     body(SRC, sig)
@@ -96,6 +144,35 @@ prod = "".join(
 
 main = r"""
 int main(void){
+    /* Model a host that only configures the target on the second attach. */
+    uint8_t ack = 0;
+    dual_host_reset_rpc(0, NULL, 1, &ack);
+    now = 100;
+    matrix_slave_scan_user();
+    assert(ack == 1 && !reset && !hw.scratch[0]);
+    ++now;
+    matrix_slave_scan_user();
+    assert(reset && hw.scratch[0] == EH_MINI_SWAP_MAGIC);
+    assert(!locked);
+    bus_on = true; active_attempt = 2;
+    ready_at = now + 2 * SPLIT_USB_TIMEOUT + USB_RESTART_DISCONNECT_MS;
+    assert(is_keyboard_master_impl() && restarts == 1 && bus_on);
+    assert(!hw.scratch[0] && now == ready_at);
+    ready_at = 0;
+    /* A cold/ordinary boot must not inherit the retry or delay the split. */
+    restarts = 0; now = 0; bus_on = true;
+    assert(!is_keyboard_master_impl() && !restarts && !bus_on && now == SPLIT_USB_TIMEOUT);
+    phenom_mini_prepare_swap();
+    bus_on = true; active_attempt = 1; now = 0;
+    assert(is_keyboard_master_impl() && !restarts && !now);
+    active_attempt = 0;
+    assert(!is_keyboard_master_impl() && !restarts);
+    phenom_mini_prepare_swap();
+    now = 0; bus_on = true;
+    assert(!is_keyboard_master_impl() && restarts == 1 && !bus_on);
+    assert(now + 1000 < SPLIT_WATCHDOG_TIMEOUT);
+    puts("PASS Mini swap USB retry: first attach, second attach, ordinary boot, absent host");
+
     /* 1. The preferred bit selects exactly one preferred half. */
     layout_word = 0; /* pref = LEFT */
     left_half = true;  assert(eh_dual_host_is_preferred());
@@ -158,6 +235,48 @@ int main(void){
     eh_dual_host_resolve_role();
     assert(!demoted && resolve_start == 0);
 
+    /* The outgoing right master last sent PUT_WATCHDOG=true. The first
+       slave scan must not mistake that local copy for a new peer ping. */
+    for (int ping = 0; ping <= 1; ++ping) {
+        left_half = false; master = true; reset = false;
+        connected = true; split_watchdog_done = false;
+        assert(watchdog_handlers_master(NULL, NULL));
+        assert(shared.watchdog_pinged && split_watchdog_done);
+        eh_dual_host_become_slave();
+        assert(!master);
+        watchdog_handlers_slave(NULL, NULL);
+        /* The peer defers reset by 100 ms before its USB detection window. */
+        now += 101 + 100 + 2 * SPLIT_USB_TIMEOUT + USB_RESTART_DISCONNECT_MS;
+        split_watchdog_task();
+        assert(!reset);
+        now = split_watchdog_started + SPLIT_WATCHDOG_TIMEOUT;
+        split_watchdog_task();
+        assert(!reset);
+        if (ping) shared.watchdog_pinged = true;
+        watchdog_handlers_slave(NULL, NULL);
+        ++now;
+        split_watchdog_task();
+        assert(reset == !ping && !hw.scratch[0]);
+    }
+    /* A short peer reboot may leave the master's link marked connected. */
+    master = true; connected = true; split_watchdog_done = false;
+    assert(watchdog_handlers_master(NULL, NULL));
+    unsigned before = writes;
+    shared.watchdog_pinged = false;
+    now += 499;
+    assert(watchdog_handlers_master(NULL, NULL));
+    assert(writes == before);
+    ++now;
+    assert(watchdog_handlers_master(NULL, NULL));
+    assert(writes == before + 1 && shared.watchdog_pinged);
+    now += 500;
+    drop_ping = true;
+    assert(!watchdog_handlers_master(NULL, NULL) && !split_watchdog_done);
+    drop_ping = false;
+    assert(watchdog_handlers_master(NULL, NULL) && split_watchdog_done);
+
+    puts("PASS runtime demotion requires a fresh peer watchdog ping");
+
     puts("PASS dual-host role resolution: pref picks one master; deadlock demotes non-preferred; boot transient does not block resolve (regression); debounce respected; healthy link + slave no-op");
     return 0;
 }
@@ -166,7 +285,7 @@ int main(void){
 c = O / "dual_host_resolve.c"
 c.write_text(pre + prod + main)
 exe = O / "dual_host_resolve"
-cmd = ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+cmd = ["gcc", "-I", str(R), "-std=gnu11", "-Wall", "-Wextra", "-Werror",
        "-Wno-unused-parameter", "-fsanitize=undefined", str(c), "-o", str(exe)]
 p = subprocess.run(cmd, capture_output=True, text=True)
 (O / "build.log").write_text(p.stdout + p.stderr)
