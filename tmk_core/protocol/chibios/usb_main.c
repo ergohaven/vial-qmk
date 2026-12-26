@@ -371,7 +371,14 @@ __attribute__((weak)) void restart_usb_driver(USBDriver *usbp) {
         usb_endpoint_out_stop(&usb_endpoints_out[i]);
     }
 
+#ifdef USB_RESTART_DISCONNECT_MS
+    // The boot-time role probe may retry before the main loop drains events
+    // from the first attachment. The USB interrupt is stopped here.
+    usb_event_queue_init();
+    wait_ms(USB_RESTART_DISCONNECT_MS);
+#else
     wait_ms(50);
+#endif
 
     for (int i = 0; i < USB_ENDPOINT_IN_COUNT; i++) {
         usb_endpoint_in_init(&usb_endpoints_in[i]);

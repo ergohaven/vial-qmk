@@ -44,9 +44,13 @@
 #define SPLIT_WATCHDOG_ENABLE
 // Dual-host: give the peer half a longer window to enumerate on its own host.
 // With the split cable tied to a second PC, VBUS backfeed / ground coupling can
-// slow USB_ACTIVE; 2000 ms proved too short on hardware. Also widens
-// SPLIT_WATCHDOG_TIMEOUT (= SPLIT_USB_TIMEOUT + 100) accordingly.
+// slow USB_ACTIVE; 2000 ms proved too short on hardware.
 #define SPLIT_USB_TIMEOUT 5000
+// Two enumeration windows plus detach, reboot and the first split ping.
+#define SPLIT_WATCHDOG_TIMEOUT 13000
+#define SPLIT_WATCHDOG_REPING
+#define USB_RESTART_DISCONNECT_MS 300
+#define EH_MINI_SWAP_MAGIC 0x53574150u
 #define SELECT_SOFT_SERIAL_SPEED 1
 
 #define ENCODER_A_PINS       { GP24 }
