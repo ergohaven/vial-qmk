@@ -155,7 +155,7 @@ class LcdLifecycle(unittest.TestCase):
     def test_micro_left_peer_right_usb(self):
         src = ROOT / 'keyboards/ergohaven/src'
         points = ROOT / 'keyboards/ergohaven/phenom_micro/rev1'
-        pointing = (points / 'pointing.c').read_text()
+        pointing = (src / 'phenom_pointing.c').read_text()
         keyboard = (ROOT / 'quantum/keyboard.c').read_text()
         pre = omit(PRE, 'phenom_lcd_owned', 'phenom_lcd_select', 'phenom_lcd_probe_snapshot',
                    'phenom_lcd_backlight', 'phenom_lcd_set_clock', 'phenom_lcd_set_status', 'phenom_lcd_task')

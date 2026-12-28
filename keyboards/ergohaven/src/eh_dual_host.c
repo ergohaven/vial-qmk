@@ -20,6 +20,7 @@
 #include "action.h"     // clear_keyboard
 #include "bootloader.h" // mcu_reset
 #include "debug.h"
+#include "eh_split_sync.h"
 #include "ergohaven_rgb.h" // layer_state_set_rgb
 #include "nvm_dynamic_keymap.h"
 #include "quantum/split_common/split_util.h"
@@ -347,6 +348,17 @@ static bool eh_dual_host_push_keymap(void) {
     }
     return true;
 }
+
+static bool eh_dual_host_sync_layout_options(uint32_t raw) {
+    if (eh_sync_settings(EH_DUAL_HOST_CONFIG_RPC, sizeof(raw), &raw)) return true;
+    // The first request may only stage the exact word. Resending it polls the
+    // mailbox without replacing the pending write or acknowledging it early.
+    for (uint8_t attempt = 0; attempt < 4; ++attempt) {
+        wait_ms(50);
+        if (eh_sync_settings(EH_DUAL_HOST_CONFIG_RPC, sizeof(raw), &raw)) return true;
+    }
+    return false;
+}
 #endif // !EH_DUAL_HOST_KEYMAP_PULL
 
 #ifdef EH_DUAL_HOST_KEYMAP_PULL
@@ -408,18 +420,16 @@ static void eh_dual_host_perform_swap(void) {
     // 3. Commit the preference: write it locally, then push it to the peer.
     #ifndef EH_DUAL_HOST_KEYMAP_PULL
     eh_dual_host_pref_write(new_pref);
-    // phenom: the pref rides in the VIA layout-options word; the peer's
-    // housekeeping handler writes it straight to EEPROM (no flash_guard there).
+    // Phenom: the preference rides in the VIA layout-options word. Wait for
+    // actual application; the RPC only stages the first request.
     uint32_t raw = via_get_layout_options();
-    uint8_t  ack = 0;
-    if (!transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(raw), &raw, 1, &ack) || ack != 1) {
+    if (!eh_dual_host_sync_layout_options(raw)) {
         // The peer did not take the new pref. Roll back locally and best-effort
         // re-push the OLD pref, so a lost ack after the peer DID commit cannot
         // leave the halves disagreeing (which would deadlock the next boot).
         dprintln("EH dual-host: swap aborted, peer refused the layout sync");
         eh_dual_host_pref_write(old_pref);
-        uint8_t rb_ack = 0;
-        (void)transaction_rpc_exec(EH_DUAL_HOST_CONFIG_RPC, sizeof(old_raw), &old_raw, 1, &rb_ack);
+        (void)eh_dual_host_sync_layout_options(old_raw);
         return;
     }
 #else

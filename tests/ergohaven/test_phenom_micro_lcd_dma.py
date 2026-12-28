@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise the production Micro SPI1 transport with a modeled RP2040 DMA."""
+"""Exercise the production Phenom SPI1 transport with a modeled RP2040 DMA."""
 from pathlib import Path
-import subprocess, tempfile
+import subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 platform = root / 'keyboards/ergohaven/src/phenom_lcd_platform.c'
@@ -14,7 +14,6 @@ pre = r'''
 #include <string.h>
 #define PHENOM_LCD_STRIP_MAX_PIXELS 6720
 #define PHENOM_LCD_QP_REFRESH
-#define KEYBOARD_ergohaven_phenom_micro_rev1
 #define PAL_PORT(x) (x)
 #define PAL_PAD(x) (x)
 #define PAL_MODE_ALTERNATE_SPI 1
@@ -92,7 +91,7 @@ static bool phenom_lcd_owned(void){return true;}
 static void gpio_write_pin(unsigned pin,bool v){if(pin==9)cs=v;else {assert(pin==8);dc=v;}}
 static void phenom_lcd_output(unsigned pin,bool v){gpio_write_pin(pin,v);}
 static void palSetPadMode(unsigned a,unsigned b,unsigned c){(void)a;(void)b;(void)c;}
-static bool spi_start(unsigned p,bool l,unsigned m,unsigned d){(void)p;(void)l;(void)m;(void)d;return true;}
+static bool spi_start(unsigned p,bool l,unsigned m,unsigned d){(void)p;(void)l;(void)m;(void)d;assert(false && "production Phenom must use bounded DMA, not CPU FIFO polling"); return false;}
 static void spi_stop(void){}
 static bool spi_ready;
 '''
@@ -118,13 +117,15 @@ int main(void){
  puts("PASS SPI1 DMA: full strip bytes/DC, thread yield, wrap/timeout, DMA error, SPI busy, recover/retry, stuck-abort quarantine");
 }
 '''
+board = sys.argv[1] if len(sys.argv) > 1 else 'phenom_micro'
+assert board in ('phenom', 'phenom_mini', 'phenom_micro')
 src = platform.read_text()
-guard = '#if defined(KEYBOARD_ergohaven_phenom_micro_rev1) && defined(PHENOM_LCD_QP_REFRESH)'
-start = src.index(guard) if guard in src else src.index('static bool phenom_lcd_tx_fifo(')
+decl = src.index('static const rp_dma_channel_t *lcd_rx_dma')
+start = src.rindex('\n#if', 0, decl) + 1
 body = src[start:src.index('void phenom_lcd_backlight(')]
 with tempfile.TemporaryDirectory() as d:
     dest=Path(d)/'dma.c'
-    dest.write_text(pre+body+main)
+    dest.write_text(f'#define KEYBOARD_ergohaven_{board}_rev1\n'+pre+body+main)
     exe=dest.with_suffix('')
     subprocess.run(['gcc','-std=c11','-Wall','-Werror','-Wno-unused-function','-Wno-unused-variable','-fsanitize=undefined','-fno-sanitize-recover=all', str(dest), '-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)

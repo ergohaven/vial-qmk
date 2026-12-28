@@ -37,7 +37,8 @@ class Contract(unittest.TestCase):
    for name in ('phenom_lcd.c','phenom_module_storage.c','phenom_module_flash.c','phenom_lcd_platform.c','phenom_lcd_runtime.c'):
     self.assertIn(name,rules)
    self.assertIn('phenom_module_storage_bounds.ld',rules)
-   pointing=(ROOT/(prefix+'pointing.c')).read_text()
+   self.assertIn('phenom_pointing.c',rules)
+   pointing=(ROOT/'keyboards/ergohaven/src/phenom_pointing.c').read_text()
    self.assertIn('phenom_lcd_runtime_task();',pointing)
    self.assertIn('phenom_lcd_runtime_init();',pointing)
   print('PASS: all eight advertised u8 fields, all3 wiring/hooks, unchanged legacy EEPROM definitions/connector/handedness/encoder/RGB values')

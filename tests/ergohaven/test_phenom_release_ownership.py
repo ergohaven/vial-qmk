@@ -79,7 +79,7 @@ int main(int argc,char**argv){
    failures=[]
    for model in ('phenom','phenom_mini','phenom_micro'):
     board=ROOT/f'keyboards/ergohaven/{model}/rev1'
-    detector=detector_source((board/'pointing.c').read_text())
+    detector=detector_source((src/'phenom_pointing.c').read_text())
     source='#include "phenom_lcd.h"\n'+journal+pre+hardware+function(platform,'phenom_lcd_ordinary_release')+'\n'+encoder+'\n'+detector+main
     (p/'test.c').write_text(source)
     subprocess.run([os.getenv('CC','gcc'),'-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-fsanitize=undefined','-fno-sanitize-recover=all','-I'+str(src),str(p/'test.c'),*[str(src/f) for f in ('phenom_lcd.c','phenom_module.c','phenom_module_storage.c')],'-o',str(p/'test')],check=True)

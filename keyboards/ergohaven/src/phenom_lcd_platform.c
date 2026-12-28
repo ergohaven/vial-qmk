@@ -95,8 +95,8 @@ void phenom_lcd_bus_release(void) {
     gpio_set_pin_input(8); gpio_set_pin_input(9);
 }
 
-#if defined(KEYBOARD_ergohaven_phenom_micro_rev1) && defined(PHENOM_LCD_QP_REFRESH)
-/* Micro's LCD is the sole hardware SPI1 client. Other connector owners use
+#ifdef PHENOM_LCD_QP_REFRESH
+/* Phenom's LCD is the sole hardware SPI1 client. Other connector owners use
  * GPIO or I2C. Take two private HAL-allocated DMA channels, without the SPI
  * HAL's unbounded blocking wait/abort. Poll completion with the thread asleep. */
 static const rp_dma_channel_t *lcd_rx_dma, *lcd_tx_dma;

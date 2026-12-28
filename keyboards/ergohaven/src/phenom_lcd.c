@@ -126,6 +126,9 @@ bool phenom_lcd_probe(void) {
 static bool owned;
 static uint8_t stage;
 static bool frame_visible;
+#ifdef PHENOM_LCD_QP_REFRESH
+static bool strip_retry_pending;
+#endif
 #ifdef PHENOM_LCD_SM62_MODES
 static bool was_blank;
 #endif
@@ -216,7 +219,13 @@ void phenom_lcd_task(uint32_t now, uint8_t brightness, uint8_t timeout_minutes, 
 #ifdef PHENOM_LCD_SM62_MODES
     phenom_sm62_poll(now);
 #endif
-    if(stage==0) {frame_visible=false; phenom_lcd_backlight(0); phenom_lcd_output(RESET,false); stage=1; stage_time=now; return;}
+    if(stage==0) {
+        frame_visible=false;
+#ifdef PHENOM_LCD_QP_REFRESH
+        strip_retry_pending=false;
+#endif
+        phenom_lcd_backlight(0); phenom_lcd_output(RESET,false); stage=1; stage_time=now; return;
+    }
     if(stage==1) {
         if(now-stage_time<10) return;
         phenom_lcd_output(RESET,true); stage=2; stage_time=now; return;
@@ -296,7 +305,21 @@ void phenom_lcd_task(uint32_t now, uint8_t brightness, uint8_t timeout_minutes, 
     if(row<height) {
 #ifdef PHENOM_LCD_SM62_ENABLE
         (void)width;
-        if(!phenom_sm62_render(now,rotation,layer,drawn_name,status.lang,status.mac,status.mods,status.leds,status.caps_word,status.valid)) goto failed;
+        if(!phenom_sm62_render(now,rotation,layer,drawn_name,status.lang,status.mac,status.mods,status.leds,status.caps_word,status.valid)) {
+#ifdef PHENOM_LCD_QP_REFRESH
+            // The refresh owner kept the failed window pending. Let input and
+            // split service run, then retry it once without blanking a lit panel.
+            // A second failure, or a failure before a full frame, resets as before.
+            if (owned && frame_visible && !strip_retry_pending) {
+                strip_retry_pending=true;
+                return;
+            }
+#endif
+            goto failed;
+        }
+#ifdef PHENOM_LCD_QP_REFRESH
+        strip_retry_pending=false;
+#endif
         if(!phenom_sm62_busy()) row=height;
 #else
         // ST7789 240x320 GRAM, centered 240x280 active panel: 20px short-axis offset.

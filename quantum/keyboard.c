@@ -738,8 +738,8 @@ void quantum_task(void) {
 static bool phenom_lcd_local_scan;
 bool phenom_lcd_local_scan_active(void) { return phenom_lcd_local_scan; }
 void phenom_lcd_matrix_service(void) {
-#    if defined(KEYBOARD_ergohaven_phenom_micro_rev1) && defined(PHENOM_LCD_QP_REFRESH)
-    // Micro sends one QP band per outer turn. Let its peripheral publish
+#    ifdef PHENOM_LCD_QP_REFRESH
+    // Phenom sends one QP band per outer turn. Let its peripheral publish
     // matrix rows from the next ordinary scan, not from inside LVGL's flush.
     if (!is_keyboard_master()) return;
 #    endif

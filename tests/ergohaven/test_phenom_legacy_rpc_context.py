@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-src=(Path(__file__).resolve().parents[2]/'keyboards/ergohaven/phenom_micro/rev1/pointing.c').read_text()
+src=(Path(__file__).resolve().parents[2]/'keyboards/ergohaven/src/phenom_pointing.c').read_text()
 marker='/* Legacy split settings mailbox'; start=src.index(marker) if marker in src else src.index('static void phenom_sync_config_rpc(')
 body=src[start:src.index('void keyboard_post_init_user(void)',start)]
 pre=r'''

@@ -446,6 +446,12 @@ bool phenom_sm62_render(uint32_t now,uint8_t rotation,uint8_t layer,const char *
      _lv_inv_area(display, &clip);
      lv_refr_now(display);
      flush_ok = flush_ok && phenom_lcd_owned();
+     if (!flush_ok) {
+         // Neither the failed window nor its remaining rows reached GRAM.
+         // Keep the frame frozen and reissue this exact window on the next turn.
+         more_work = true;
+         return false;
+     }
      if (clip.y2 == bands[band_index].y2) ++band_index;
      else bands[band_index].y1 = clip.y2 + 1;
      pending = band_index < band_count;

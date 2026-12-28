@@ -86,7 +86,7 @@ int main(int argc,char**argv){
    failures=[]
    for model in ('phenom','phenom_mini','phenom_micro'):
     board=ROOT/f'keyboards/ergohaven/{model}/rev1'
-    detector=detector_source((board/'pointing.c').read_text())
+    detector=detector_source((src/'phenom_pointing.c').read_text())
     config = (board/'config.h').read_text()
     marker_define = next(line for line in config.splitlines() if line.strip() == '#define PHENOM_LCD_ADC0_MARKER')
     marker_case = marker_define+'\n'+platform[platform.index('#ifdef PHENOM_LCD_ADC0_MARKER'):platform.index('#endif',platform.index('#ifdef PHENOM_LCD_ADC0_MARKER'))+6]

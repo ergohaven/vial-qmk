@@ -101,7 +101,7 @@ int main(void) {
     now=101;
     qp_lvgl_flush_input_service();
     assert(!resets && reset_pending && "must not reset a slave inside LVGL");
-#ifdef KEYBOARD_ergohaven_phenom_micro_rev1
+#ifdef PHENOM_LCD_QP_REFRESH
     assert(!slave_publications && !matrix[2] && !edges);
 #else
     assert(slave_publications==1 && matrix[2]==1 && edges==1);
@@ -113,7 +113,7 @@ int main(void) {
 with tempfile.TemporaryDirectory() as td:
     d=Path(td)
     (d/'test.c').write_text(pre+local+post+guard+kb+main)
-    flags = ['-DKEYBOARD_ergohaven_phenom_micro_rev1', '-DPHENOM_LCD_QP_REFRESH'] if '--micro' in sys.argv else []
+    flags = ['-DPHENOM_LCD_QP_REFRESH'] if '--qp' in sys.argv or '--micro' in sys.argv else []
     subprocess.run(['gcc','-std=c11','-Wall','-Werror','-Wno-unused-function','-DEH_DUAL_HOST_ENABLE','-DPHENOM_LCD_SM62_MODES',*flags,str(d/'test.c'),'-o',str(d/'test')],check=True)
     subprocess.run([str(d/'test')],check=True)
 print('PASS: post-flush preserves held peer keys, defers Dual Host swap/reset until ordinary scan and preserves peripheral publication policy')

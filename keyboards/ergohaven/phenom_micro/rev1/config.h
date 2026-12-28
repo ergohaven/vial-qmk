@@ -36,8 +36,6 @@
 
 /* Serial settings */
 #define SERIAL_USART_FULL_DUPLEX
-// Keep UART I/O outside the target's matrix/publication mutex.
-#define PHENOM_SPLIT_TARGET_UNLOCKED_UART
 #define SERIAL_USART_TX_PIN GP0
 #define SERIAL_USART_RX_PIN GP1
 #define SPLIT_HAND_PIN      GP29
