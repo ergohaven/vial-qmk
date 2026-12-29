@@ -2,9 +2,6 @@
 #ifdef EH_CALCULATOR_ENABLE
 #    include "src/display/eh_calc_mode.h"
 #endif
-#ifdef EH_DOOM_TRIAL
-#    include "macropad/doom/eh_doom_mode.h"
-#endif
 #include "src/eh_settings.h"
 #include "src/eh_ruen.h"
 #include "src/oled/eh_oled.h"
@@ -169,9 +166,6 @@ bool combo_should_trigger(uint16_t combo_index, combo_t *combo, uint16_t keycode
 #endif
 
 bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
-#ifdef EH_DOOM_TRIAL
-    if (eh_doom_capture(keycode, record->event)) return false;
-#endif
 #ifdef EH_DUAL_HOST_ENABLE
     // Intercept before the Entropy app-layout override below: that system
     // rewrites record->keycode for physical keys it knows, which would hide
@@ -334,9 +328,6 @@ bool process_record_kb(uint16_t keycode, keyrecord_t* record) {
 #else
         hid_app_layout_process_keyevent(record->event.key.row, record->event.key.col, record->event.pressed)) return false;
 #endif
-#endif
-#ifdef EH_DOOM_TRIAL
-    if (eh_doom_toggle_key(keycode, record->event)) return false;
 #endif
     // Some Vial keymaps need to consume keyboard-range user slots before shared
     // Ergohaven handlers see them.
@@ -771,9 +762,6 @@ void housekeeping_task_kb(void) {
 }
 
 void suspend_power_down_kb(void) {
-#ifdef EH_DOOM_TRIAL
-    eh_doom_mode_exit();
-#endif
 #ifdef EH_CALCULATOR_ENABLE
     eh_calc_mode_exit();
 #endif

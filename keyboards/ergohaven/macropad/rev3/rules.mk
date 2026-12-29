@@ -10,7 +10,3 @@ EXTRALDFLAGS += -Wl,--sort-section=alignment
 # This is a build budget, not a change to the on-device flash layout.
 LTO_ENABLE = yes
 EXTRALDFLAGS += -Wl,--defsym=FLASH_APP_MIN_FREE=0x4000
-
-ifeq ($(strip $(EH_DOOM_TRIAL)),yes)
-    include keyboards/ergohaven/macropad/doom/doom.mk
-endif

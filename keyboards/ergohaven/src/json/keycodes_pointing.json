@@ -3,11 +3,7 @@
 ,{"name": "EH_RSRV4", "shortName": "", "title": "Not using"}
 ,{"name": "EH_RSRV5", "shortName": "", "title": "Not using"}
 ,{"name": "EH_CALC", "shortName": "Calc", "title": "On-device calculator"}
-#ifdef EH_DOOM_TRIAL
-,{"name": "EH_DOOM", "shortName": "DOOM", "title": "On-device DOOM trial"}
-#else
 ,{"name": "EH_RSRV7", "shortName": "", "title": "Not using"}
-#endif
 ,{"name": "EH_LED_BL", "shortName": "Tg Led\nBlinks", "title": "Enable/disable special protocol for Ergohaven Trackball Mini with led blinking"}
 ,{"name": "EH_SNP", "shortName": "Sniper\nmode", "title": "Sniper mode for trackball / touchpad"}
 ,{"name": "EH_SCR", "shortName": "Scroll\nmode", "title": "Scroll mode for trackball / touchpad"}

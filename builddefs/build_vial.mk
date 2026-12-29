@@ -43,14 +43,8 @@ $(INTERMEDIATE_OUTPUT)/src/vial_generated_keyboard_definition.h: $(INTERMEDIATE_
 # so incremental builds cannot embed an older settings capability table.
 ERGohaven_VIAL_JSON_DEPS := $(KEYMAP_PATH)/vial.json $(wildcard keyboards/ergohaven/src/json/*.json keyboards/ergohaven/src/json/*.inc)
 
-# The optional display-game action must match the exact compiled feature.
-ifeq ($(KEYBOARD):$(KEYMAP),ergohaven/macropad/rev3:v3)
-    ERGohaven_VIAL_JSON_DEPS += $(INTERMEDIATE_OUTPUT)/cflags.txt
-    ERGohaven_VIAL_JSON_FLAGS = $(filter -DEH_DOOM_TRIAL,$(OPT_DEFS))
-endif
-
 $(INTERMEDIATE_OUTPUT)/src/vial.json: $(ERGohaven_VIAL_JSON_DEPS)
-	cpp -I. $(ERGohaven_VIAL_JSON_FLAGS) -P $(KEYMAP_PATH)/vial.json $(INTERMEDIATE_OUTPUT)/src/vial.json
+	cpp -I. -P $(KEYMAP_PATH)/vial.json $(INTERMEDIATE_OUTPUT)/src/vial.json
 else
 $(INTERMEDIATE_OUTPUT)/src/vial_generated_keyboard_definition.h: $(KEYMAP_PATH)/vial.json
 	python3 util/vial_generate_definition.py $(KEYMAP_PATH)/vial.json $(INTERMEDIATE_OUTPUT)/src/vial_generated_keyboard_definition.h
