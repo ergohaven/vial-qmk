@@ -79,12 +79,16 @@ enum custom_keycodes {
 #    else
     EH_CALC = EH_RSRV6, // Previously unassigned Vial slot 55 (0x7E37).
 #        ifdef KEYBOARD_ergohaven_macropad
-    EH_CALC_TYPE = QK_KB + 76, // After Universal Symbols.
+    EH_CALC_TYPE = QK_KB + 76, // After Universal Symbols; reserve slot 56 for Doom.
 #        else
     EH_CALC_TYPE = EH_RSRV7,
 #        endif
 #    endif
 #endif
+#ifdef EH_DOOM_TRIAL
+    EH_DOOM = EH_RSRV7, // Macropad v3 trial, Vial slot 56 (0x7E38).
+#endif
+
 #ifdef EH_DUAL_HOST_ENABLE
     // Keep the existing wire value unless the board already uses that slot.
 #    ifdef EH_DUAL_HOST_SWAP_SLOT
