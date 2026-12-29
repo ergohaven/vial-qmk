@@ -1,8 +1,8 @@
 {
-  "keyboards/ergohaven/config.h": "ead6ce557e092de25b4a3089cc125ead17945bcf320121d58a77db71e16f583b",
-  "keyboards/ergohaven/sm62/config.h": "ad54a4c351d09f9df9370398f7e403a0eb1345c908702d3244cbfc4779403874",
-  "keyboards/ergohaven/sm62/rules.mk": "8451e2dcb56ae35ae8213861a49dd859c1eb8b940ae7ac7a0d3b77ae05cf2af7",
-  "keyboards/ergohaven/sm62/keyboard.json": "9ccbd9df9fb7264e0f3f142c9c2e706bde1d0b24f7f5884aadafa1dabb49b214",
+  "keyboards/ergohaven/config.h": "2d30d93c1c384cc9990b0aacd89f7e7928ad9e7f4485ed6731e133a313d33537",
+  "keyboards/ergohaven/sm62/config.h": "afd60869fff3483cc61cdaa096ac8797230348d7a4d3f0c24fa74efbfc6a0338",
+  "keyboards/ergohaven/sm62/rules.mk": "83027318689d5673a2287fd36eeca1df82db38737f5e9ee98e69e41781880b57",
+  "keyboards/ergohaven/sm62/keyboard.json": "3cedffb0d13097966db30195efa47e085576444a5be2666bd968cf57568ee5b1",
   "keyboards/ergohaven/sm62/keymaps/v1/config.h": "255189d8f05b357f13caf24f9296c19db9cb9d04ad90cf4af76ee454b6732618",
   "keyboards/ergohaven/sm62/keymaps/v1/rules.mk": "28702e63a8b3c6be0459bb8ad433d70b7ff03c84e51b11f7454ae61b3799fd48",
   "keyboards/ergohaven/sm62/macro_storage.h": "ced6b2c00c74e01df05c4b9a1a89998c6aa5723e3b9db7b973b3494af97dbed5",

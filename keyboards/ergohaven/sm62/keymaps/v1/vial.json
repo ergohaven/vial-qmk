@@ -1,6 +1,6 @@
 {
-    "firmware": {"version": "1.1"},
-    "firmwareVersion": "1.1",
+    "firmware": {"version": "1.2"},
+    "firmwareVersion": "1.2",
     "entropy": { "liveFeatures": ["time", "media"] },
     "matrix": {"rows": 10, "cols": 7},
 #include "keyboards/ergohaven/src/json/keycodes_all_sm62.json"

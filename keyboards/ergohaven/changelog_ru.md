@@ -1,3 +1,19 @@
+## 1.2
+
+This update brings a shared display experience to Phenom rev1 and adds an on-device calculator.
+
+### What's new
+- Phenom, Phenom Mini, and Phenom Micro now share Clock, Player, and a 3×3 Layout view that follows your keypresses. Display settings sync between halves. The Layout view tracks the automatic mouse layer and returns when it clears.
+- `Swap Host` on the Phenom family now waits for the other half to confirm the handoff. A single USB-connected half keeps working if the other half is absent.
+- Phenom, Phenom Mini, Phenom Micro, SM62, and Macropad v2/v3 now have a `Calc` action. Enter longer calculations, see the result inline, or use `Calc Type` to type it into the active app.
+
+### Before updating
+Export your layout and application profiles in Entropy. Choose the UF2 for your model and revision, and update both halves of a split keyboard with matching firmware. Application layouts require Entropy on the connected computer.
+
+Thanks to @Yurii-Q.
+
+[Full changelog](https://github.com/ergohaven/vial-qmk/compare/1.1...1.2)
+
 ## 1.1
 
 Switch a compatible split keyboard between two wired computers with `Swap Host`.
