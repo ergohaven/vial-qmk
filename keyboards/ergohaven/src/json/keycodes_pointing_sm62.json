@@ -3,7 +3,7 @@
 ,{"name": "EH_RSRV4", "shortName": "", "title": "Not using"}
 ,{"name": "EH_SWAP_MASTER", "shortName": "Swap\nHost", "title": "Swap master half (dual host)"}
 ,{"name": "EH_CALC", "shortName": "Calc", "title": "On-device calculator"}
-,{"name": "EH_RSRV7", "shortName": "", "title": "Not using"}
+#include "keyboards/ergohaven/src/json/keycode_calc_type.inc"
 ,{"name": "EH_LED_BL", "shortName": "Tg Led\nBlinks", "title": "Enable/disable special protocol for Ergohaven Trackball Mini with led blinking"}
 ,{"name": "EH_SNP", "shortName": "Sniper\nmode", "title": "Sniper mode for trackball / touchpad"}
 ,{"name": "EH_SCR", "shortName": "Scroll\nmode", "title": "Scroll mode for trackball / touchpad"}

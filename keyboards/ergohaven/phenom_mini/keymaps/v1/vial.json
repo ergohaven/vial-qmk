@@ -6,6 +6,7 @@
         "cols": 8
     },
     "keycodes": ["qmk_lighting"],
+#define EH_CALCULATOR_VIAL
 #include "keyboards/ergohaven/src/json/keycodes_all_phenom_rev3.json"
     "settings": [
 #include "keyboards/ergohaven/src/json/settings_phenom_modules_invert_axes.json"

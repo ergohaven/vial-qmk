@@ -12,6 +12,7 @@ PREAMBLE = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #define PHENOM_LCD_SM62_MODES
 #define KC_NO 0
 
@@ -23,6 +24,7 @@ static unsigned media_rx_parts;
 static uint32_t clock_now, peer_view_received, peer_media_received;
 static brightness_preview_t peer_preview;
 static phenom_lcd_view_t peer_view;
+static uint8_t peer_view_bytes;
 static phenom_media_t peer_media;
 static bool render_valid;
 
@@ -31,6 +33,7 @@ static void publish(void) {
     peer_view_received = peer_media_received = clock_now;
     peer_view_valid = peer_media_valid = true;
     peer_view.layer = 2;
+    peer_view_bytes = sizeof(peer_view);
     peer_media.value = 42;
 }
 static void split_shared_memory_lock(void) {
@@ -91,6 +94,7 @@ static uint16_t render(bool master, bool connected, int *media_value) {
     uint32_t now = timer_read32();  // Some releases also use task-start time for the mailbox.
     (void)now;
     phenom_lcd_view_t view = {0};
+    uint8_t view_bytes = sizeof(view);
     phenom_media_t media = {0};
     bool valid = master;
     brightness_preview_t preview = {0};

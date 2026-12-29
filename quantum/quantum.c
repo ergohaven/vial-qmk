@@ -17,6 +17,10 @@
 #include "quantum.h"
 #include "qmk_settings.h"
 
+#ifdef EH_CALCULATOR_ENABLE
+#    include "keyboards/ergohaven/src/display/eh_calc_mode.h"
+#endif
+
 #ifdef BACKLIGHT_ENABLE
 #    include "process_backlight.h"
 #endif
@@ -320,6 +324,11 @@ bool process_record_quantum_helper(uint16_t keycode, keyrecord_t *record) {
     if (!preprocess_secure(keycode, record)) {
         return false;
     }
+#endif
+
+#ifdef EH_CALCULATOR_ENABLE
+    // After tapping/layer resolution, before features that send or record keys.
+    if (!eh_calc_process_record(keycode, record)) return false;
 #endif
 
 #ifdef TAP_DANCE_ENABLE

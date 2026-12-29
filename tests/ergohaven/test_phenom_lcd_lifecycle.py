@@ -8,6 +8,7 @@ import unittest
 
 from test_phenom_lcd_detection import ROOT, detector_source, function
 from test_phenom_lcd_wire import PRE
+from test_phenom_lcd_contract import config_defines
 
 # Mainloop runs on the left peer even when its pointing report callback has not run.
 # Only hardware, the remote MCU's packet transport, and unrelated pointing settings are faked.
@@ -171,7 +172,7 @@ class LcdLifecycle(unittest.TestCase):
         marker_start = platform.index('#ifdef PHENOM_LCD_ADC0_MARKER')
         marker_end = platform.index('#endif', marker_start) + len('#endif')
         marker = platform[marker_start:marker_end]
-        config = (points / 'config.h').read_text()
+        config = config_defines(points)
         self.assertIn('#define PHENOM_LCD_ADC0_MARKER', config.splitlines())
         with tempfile.TemporaryDirectory() as work:
             source = Path(work) / 'lifecycle.c'

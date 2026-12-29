@@ -160,7 +160,7 @@ void display_housekeeping_task(void) {
                     settings->mode == 3 ? SM62_SCREEN_KEYMAP : SM62_SCREEN_CLOCK;
     }
 
-    if (eh_calc_mode_active()) requested = SM62_SCREEN_CALC;
+    if (eh_calc_mode_visible()) requested = SM62_SCREEN_CALC;
 
     if (requested != active_screen) {
         active_screen = requested;

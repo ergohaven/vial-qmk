@@ -4,4 +4,8 @@
 #include "keyboards/ergohaven/src/json/keycodes_pointing_phenom_micro.json"
 #include "keyboards/ergohaven/src/json/keycodes_ruen_phenom_append.json"
         ,{"name": "EH_SWAP_MASTER", "shortName": "Swap\nHost", "title": "Swap master half (dual host)"}
+#ifdef EH_CALCULATOR_VIAL
+        ,{"name": "EH_CALC", "shortName": "Calc", "title": "On-device calculator"}
+#include "keyboards/ergohaven/src/json/keycode_calc_type.inc"
+#endif
     ],

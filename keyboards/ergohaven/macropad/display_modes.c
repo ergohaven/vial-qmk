@@ -10,6 +10,9 @@
 #include "src/display/eh_symbols.h"
 #include "src/display/eh_display.h"
 #include "src/display/eh_calc_mode.h"
+#ifdef EH_DOOM_TRIAL
+#    include "doom/eh_doom_mode.h"
+#endif
 
 extern const eh_screen_t eh_screen_layout;
 void screen_layout_process_keyevent(uint8_t row, uint8_t col, bool pressed);
@@ -39,6 +42,9 @@ typedef enum {
     SCREEN_VOLUME,
     SCREEN_HOME,
     SCREEN_CALC,
+#ifdef EH_DOOM_TRIAL
+    SCREEN_DOOM,
+#endif
 } screen_t;
 
 static screen_t screen_state        = SCREEN_OFF;
@@ -83,11 +89,26 @@ static void apply_screen_state(void) {
             display_turn_on();
             break;
         }
+#ifdef EH_DOOM_TRIAL
+        case SCREEN_DOOM: {
+            static bool initialized;
+            if (!initialized) {
+                eh_screen_doom.init();
+                initialized = true;
+            }
+            current_screen = eh_screen_doom;
+            display_turn_on();
+            break;
+        }
+#endif
         case SCREEN_OFF:
             display_turn_off();
             return;
     }
     current_screen.load();
+    // The Macropad layout, home and volume load standalone LVGL screens.
+    // Calc is a shared view: unhiding it does not switch back to its root.
+    if (screen_state == SCREEN_CALC) display_load_root();
 }
 
 // A committed application transition is activity, not a physical key press.
@@ -107,6 +128,9 @@ void display_process_matrix_press(void) {
     last_matrix_activity_trigger();
     last_user_activity_timer = timer_read32();
     if (eh_calc_mode_active()) return;
+#ifdef EH_DOOM_TRIAL
+    if (eh_doom_mode_active()) return;
+#endif
     change_screen_state      = SCREEN_LAYOUT;
     screen_timer             = last_user_activity_timer;
     apply_screen_state();
@@ -138,6 +162,7 @@ static int8_t volume_direction_for_keycode(uint16_t keycode) {
 void display_process_encoder_event(uint8_t index, bool clockwise, uint16_t keycode) {
     if (index != 0) return;
     last_user_activity_timer = timer_read32();
+    if (eh_calc_mode_active()) return;
 
 #ifdef EH_APP_LAYOUT_ENABLE
     // The hook receives the underlying QMK mapping before application routing.
@@ -211,6 +236,19 @@ void display_housekeeping_task(void) {
     bool     matrix_changed  = matrix_activity != handled_matrix_activity;
     if (matrix_changed) handled_matrix_activity = matrix_activity;
 
+#ifdef EH_DOOM_TRIAL
+    if (eh_doom_mode_active()) {
+        change_screen_state = SCREEN_DOOM;
+        apply_screen_state();
+        current_screen.housekeep();
+        return;
+    }
+    if (screen_state == SCREEN_DOOM) {
+        last_user_activity_timer = timer_read32();
+        change_screen_state = SCREEN_LAYOUT;
+        apply_screen_state();
+    }
+#endif
     if (eh_calc_mode_active()) {
         change_screen_state = SCREEN_CALC;
         apply_screen_state();
@@ -300,6 +338,9 @@ void display_housekeeping_task(void) {
 
             case SCREEN_OFF:
             case SCREEN_CALC:
+#ifdef EH_DOOM_TRIAL
+            case SCREEN_DOOM:
+#endif
                 break;
         }
     }

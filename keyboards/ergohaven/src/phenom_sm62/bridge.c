@@ -119,7 +119,7 @@ void phenom_sm62_poll(uint32_t now) {
 
 static uint8_t requested_mode(uint32_t now) {
 #ifdef EH_CALCULATOR_ENABLE
-    if (eh_calc_mode_active()) return PHENOM_CALC;
+    if (eh_calc_mode_visible()) return PHENOM_CALC;
 #endif
     uint32_t idle = now - activity_at;
     bool showing_layout = active_mode == PHENOM_LAYOUT;
@@ -130,9 +130,9 @@ static uint8_t requested_mode(uint32_t now) {
 }
 
 bool phenom_sm62_modes_due(uint32_t now) {
-    // The panel's outer loop parks after all strips have shipped. Wake it
-    // for a changed palette even when that scene has no animations or input.
-    if (desired_scheme != scene_scheme || requested_mode(now) != active_mode ||
+    // A profile may change while the numeric layer, clock and input stay
+    // unchanged. Wake the parked panel so it can consume the new snapshot.
+    if (desired_scheme != scene_scheme || strcmp(scene_profile, desired_profile) || requested_mode(now) != active_mode ||
         scene_date != options.date || scene_language != options.language ||
         scene_layer != options.layer || scene_left != options.left || scene_cyrillic != options.cyrillic) return true;
     switch (active_mode) {

@@ -7,7 +7,11 @@
 #else
 ,{"name": "EH_RSRV6", "shortName": "", "title": "Not using"}
 #endif
+#ifdef EH_CALCULATOR_VIAL
+#include "keyboards/ergohaven/src/json/keycode_calc_type.inc"
+#else
 ,{"name": "EH_RSRV7", "shortName": "", "title": "Not using"}
+#endif
 ,{"name": "EH_LED_BL", "shortName": "", "title": "Not using"}
 ,{"name": "EH_SNP", "shortName": "Sniper\nmode", "title": "Set both pointing devices to sniper mode"}
 ,{"name": "EH_SCR", "shortName": "Scroll\nmode", "title": "Set both pointing devices to scroll mode"}

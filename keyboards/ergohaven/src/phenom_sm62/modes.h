@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "bridge.h"
-#define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+#ifndef ARRAY_SIZE
+#    define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+#endif
 enum { PHENOM_CLOCK, PHENOM_PLAYER, PHENOM_ORBIT, PHENOM_LAYOUT };
 extern const eh_screen_t eh_screen_player, eh_screen_orbit, eh_screen_keymap;
 #ifdef EH_CALCULATOR_ENABLE
@@ -24,6 +26,7 @@ bool phenom_sm62_player_due(uint32_t now);
 bool phenom_sm62_player_marquee(void);
 bool phenom_sm62_orbit_due(uint32_t now);
 bool phenom_sm62_layout_due(uint32_t now);
+void phenom_sm62_layout_bindings_changed(void);
 bool phenom_sm62_layout_observe(bool left, uint32_t now);
 void phenom_sm62_keyevent(bool left, uint8_t row, uint8_t col, bool pressed, uint32_t now);
 bool phenom_sm62_layout_active(uint32_t now);

@@ -905,10 +905,12 @@ bool phenom_sm62_layout_active(uint32_t now) {
 }
 
 bool phenom_sm62_layout_due(uint32_t now) {
-    if (pending_matrix_change) return true;
+    if (force_refresh || pending_matrix_change) return true;
     if (now - fade_frame_timer < KEYMAP_FADE_FRAME_MS) return false;
     for (unsigned r=0; r<5; ++r)
         for (unsigned c=0; c<7; ++c)
             if (released_fading[r][c]) return true;
     return false;
 }
+
+void phenom_sm62_layout_bindings_changed(void) { force_refresh = true; }

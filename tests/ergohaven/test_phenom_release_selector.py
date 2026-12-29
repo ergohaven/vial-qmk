@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from test_phenom_lcd_detection import ROOT, function
+from test_phenom_lcd_contract import config_defines
 
 SRC = ROOT / 'keyboards/ergohaven/src'
 
@@ -86,7 +87,7 @@ int main(void) {
         for model in ('phenom', 'phenom_mini', 'phenom_micro'):
             vial = (ROOT / f'keyboards/ergohaven/{model}/keymaps/v1/vial.json').read_text()
             self.assertEqual(vial.count(f'#include "{path}"'), 1)
-            config = (ROOT / f'keyboards/ergohaven/{model}/rev1/config.h').read_text()
+            config = config_defines(ROOT / f'keyboards/ergohaven/{model}/rev1')
             self.assertRegex(config, re.compile(r'^\s*#\s*define PHENOM_LCD_ADC0_MARKER', re.M), model)
         modules = [f for g in groups for f in g['fields'] if f['title'] == 'Module']
         self.assertEqual([f['qsid'] for f in modules], [372, 373])

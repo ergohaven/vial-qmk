@@ -7,6 +7,11 @@ import subprocess
 import unittest
 ROOT=Path(__file__).resolve().parents[2]
 BASE='a0088df58645870cc4dcd85bbd1d667141ccc847'
+
+def config_defines(board):
+ defines = subprocess.check_output(['cpp','-x','c','-undef','-dM','-include',str(board/'config.h'),'-'],input='',text=True)
+ return '\n'.join(line.rstrip() for line in defines.splitlines())
+
 class Contract(unittest.TestCase):
  def test_fields_and_legacy_layout(self):
   fragment=(ROOT/'keyboards/ergohaven/src/json/settings_phenom_modules_invert_axes.json').read_text()
@@ -26,10 +31,10 @@ class Contract(unittest.TestCase):
   for i in range(442,448): self.assertIn(f'DECLARE_SETTING({i}, phenom_module_option_get, phenom_module_option_set)',registry)
   for variant in ('phenom','phenom_mini','phenom_micro'):
    prefix=f'keyboards/ergohaven/{variant}/rev1/'
-   config=(ROOT/(prefix+'config.h')).read_text()
+   config=config_defines(ROOT/prefix).splitlines()
    original=subprocess.check_output(['git','show',BASE+':'+prefix+'config.h'],cwd=ROOT,text=True)
    for line in original.splitlines():
-    if re.match(r'#define (?:BOOTMAGIC_|SPLIT_HAND_PIN|SERIAL_|ENCODER_|WS2812_|PMW3610_|I2C|AZOTEQ_|VIA_EEPROM_)',line): self.assertIn(line,config)
+    if re.match(r'#define (?:BOOTMAGIC_|SPLIT_HAND_PIN|SERIAL_|ENCODER_|WS2812_|PMW3610_|I2C|AZOTEQ_|VIA_EEPROM_)',line): self.assertIn(' '.join(line.split()),config)
    self.assertIn('#define SPI_MISO_PIN NO_PIN',config)
    rules=(ROOT/(prefix+'rules.mk')).read_text()
    self.assertIn('include keyboards/ergohaven/src/phenom_sm62/rules.mk', rules)

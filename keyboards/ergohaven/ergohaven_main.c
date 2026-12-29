@@ -2,6 +2,9 @@
 #ifdef EH_CALCULATOR_ENABLE
 #    include "src/display/eh_calc_mode.h"
 #endif
+#ifdef EH_DOOM_TRIAL
+#    include "macropad/doom/eh_doom_mode.h"
+#endif
 #include "src/eh_settings.h"
 #include "src/eh_ruen.h"
 #include "src/oled/eh_oled.h"
@@ -154,9 +157,20 @@ void vial_get_unlock_combo_coords(uint8_t *rows, uint8_t *cols, size_t count) {
 }
 #endif
 
+#if defined(EH_CALCULATOR_ENABLE) && defined(COMBO_ENABLE)
+bool combo_should_trigger(uint16_t combo_index, combo_t *combo, uint16_t keycode, keyrecord_t *record) {
+    (void)combo_index;
+    (void)combo;
+    (void)keycode;
+    (void)record;
+    // Combos run before resolved-key capture and can invoke actions directly.
+    return !eh_calc_mode_active();
+}
+#endif
+
 bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
-#ifdef EH_CALCULATOR_ENABLE
-    if (eh_calc_capture(keycode, record->event)) return false;
+#ifdef EH_DOOM_TRIAL
+    if (eh_doom_capture(keycode, record->event)) return false;
 #endif
 #ifdef EH_DUAL_HOST_ENABLE
     // Intercept before the Entropy app-layout override below: that system
@@ -185,30 +199,41 @@ bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
             display_process_encoder_event(record->event.key.col, record->event.key.row == KEYLOC_ENCODER_CW, keycode);
 #        endif
         }
-#        ifdef EH_APP_LAYOUT_MATRIX_ENABLE
-        // Use the encoder-map QMK record, never direct Vial tap injection.
-        // Like matrix presses, retain both the binding and its host receipt
-        // identity through Combo/tapping replay and a profile/lease change.
+#        if defined(EH_APP_LAYOUT_MATRIX_ENABLE) || (defined(EH_CALCULATOR_ENABLE) && defined(KEYBOARD_ergohaven_macropad) && defined(EH_APP_LAYOUT_ENABLE))
+        // Keep the encoder's resolved binding for both edges. Macropad uses
+        // this path only for Calc; outside it, its app encoder still taps Vial.
         if (record->event.key.col < NUM_ENCODERS) {
             static uint16_t encoder_keycodes[NUM_ENCODERS][2];
+#            ifdef EH_APP_LAYOUT_MATRIX_ENABLE
             static uint32_t encoder_revisions[NUM_ENCODERS][2];
             static uint8_t encoder_layers[NUM_ENCODERS][2];
+#            endif
             uint8_t index = record->event.key.col;
             uint8_t direction = record->event.key.row == KEYLOC_ENCODER_CW ? 1 : 0;
             if (record->event.pressed) {
                 uint16_t app_keycode;
                 encoder_keycodes[index][direction] = 0;
-                if (hid_app_layout_get_combo_keycode(record->event.key.row, index, &app_keycode)) {
+                bool has_app_binding = hid_app_layout_get_combo_keycode(record->event.key.row, index, &app_keycode);
+#            ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+                if (has_app_binding) {
                     encoder_keycodes[index][direction] = app_keycode == KC_NO ? UINT16_MAX : app_keycode;
                     hid_app_layout_capture_identity(&encoder_revisions[index][direction], &encoder_layers[index][direction]);
                 }
+#            else
+                uint16_t code = has_app_binding ? app_keycode : keycode;
+                if (eh_calc_mode_active() || code == EH_CALC) {
+                    encoder_keycodes[index][direction] = code == KC_NO ? UINT16_MAX : code;
+                }
+#            endif
             }
             uint16_t app_keycode = encoder_keycodes[index][direction];
             if (!record->event.pressed) encoder_keycodes[index][direction] = 0;
             if (app_keycode != 0) {
                 record->keycode = app_keycode;
+#            ifdef EH_APP_LAYOUT_MATRIX_ENABLE
                 record->app_layout_revision = encoder_revisions[index][direction];
                 record->app_layout_layer = encoder_layers[index][direction];
+#            endif
                 return true;
             }
         }
@@ -270,6 +295,10 @@ bool pre_process_record_kb(uint16_t keycode, keyrecord_t* record) {
 #    endif
     }
 #endif
+#ifdef EH_CALCULATOR_ENABLE
+    // RuEn and user pre-hooks can send host keys before the resolved capture.
+    if (record->event.pressed && eh_calc_mode_active()) return true;
+#endif
     return pre_process_record_ruen(keycode, record) && pre_process_record_user(keycode, record);
 }
 
@@ -306,8 +335,8 @@ bool process_record_kb(uint16_t keycode, keyrecord_t* record) {
         hid_app_layout_process_keyevent(record->event.key.row, record->event.key.col, record->event.pressed)) return false;
 #endif
 #endif
-#ifdef EH_CALCULATOR_ENABLE
-    if (eh_calc_toggle_key(keycode, record->event)) return false;
+#ifdef EH_DOOM_TRIAL
+    if (eh_doom_toggle_key(keycode, record->event)) return false;
 #endif
     // Some Vial keymaps need to consume keyboard-range user slots before shared
     // Ergohaven handlers see them.
@@ -742,6 +771,9 @@ void housekeeping_task_kb(void) {
 }
 
 void suspend_power_down_kb(void) {
+#ifdef EH_DOOM_TRIAL
+    eh_doom_mode_exit();
+#endif
 #ifdef EH_CALCULATOR_ENABLE
     eh_calc_mode_exit();
 #endif

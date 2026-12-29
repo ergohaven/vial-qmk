@@ -256,7 +256,7 @@ static bool app_layout_session_live(void) {
     app_layout_release_held();
     layer_clear();
     app_layout_active = false;
-#if defined(KEYBOARD_ergohaven_sm62)
+#if defined(KEYBOARD_ergohaven_sm62) || defined(EH_APP_LAYOUT_MATRIX_ENABLE)
     app_layout_visual_generation++;
 #endif
     app_layout_clear_events();
@@ -740,6 +740,11 @@ bool hid_app_layout_process_cached_keyevent(uint8_t row, uint8_t col, bool press
 bool hid_app_layout_get_combo_keycode(uint8_t row, uint8_t col, uint16_t *keycode) {
     if (keycode == NULL) return false;
     uint8_t control;
+#if defined(KEYBOARD_ergohaven_macropad)
+    if ((row == KEYLOC_ENCODER_CW || row == KEYLOC_ENCODER_CCW) && col == 0) {
+        control = row == KEYLOC_ENCODER_CW ? 14 : 13;
+    } else
+#endif
     if (!app_layout_control_for_position(row, col, &control)) return false;
     if (!app_layout_session_live()) return false;
     uint8_t layer = app_layout_current_layer();

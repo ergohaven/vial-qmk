@@ -3,6 +3,7 @@
 import os, subprocess, tempfile, unittest
 from pathlib import Path
 from test_phenom_lcd_detection import ROOT, PRE, detector_source, function
+from test_phenom_lcd_contract import config_defines
 
 class Marker(unittest.TestCase):
  def test_production_lifecycle(self):
@@ -87,7 +88,7 @@ int main(int argc,char**argv){
    for model in ('phenom','phenom_mini','phenom_micro'):
     board=ROOT/f'keyboards/ergohaven/{model}/rev1'
     detector=detector_source((src/'phenom_pointing.c').read_text())
-    config = (board/'config.h').read_text()
+    config = config_defines(board)
     marker_define = next(line for line in config.splitlines() if line.strip() == '#define PHENOM_LCD_ADC0_MARKER')
     marker_case = marker_define+'\n'+platform[platform.index('#ifdef PHENOM_LCD_ADC0_MARKER'):platform.index('#endif',platform.index('#ifdef PHENOM_LCD_ADC0_MARKER'))+6]
     source='#include "phenom_lcd.h"\n'+journal+pre+hardware+marker_case+'\n'+function(platform,'phenom_lcd_ordinary_release')+'\n'+encoder+'\n'+detector+main

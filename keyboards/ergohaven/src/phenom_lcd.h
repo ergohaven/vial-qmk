@@ -66,6 +66,11 @@ void phenom_lcd_task(uint32_t now, uint8_t brightness, uint8_t timeout_minutes, 
 // Mainloop only, physical side. Bytes are the canonical display journal/QSID values.
 void phenom_lcd_set_display_settings(const uint8_t *settings, bool left);
 void phenom_lcd_set_profile_name(const char *profile);
+#    ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+// Effective overlay on the current layer. NULL restores the saved keymap;
+// UINT16_MAX marks an inherited position, unlike an explicit KC_NO.
+void phenom_lcd_set_layout_bindings(uint8_t layer, const uint8_t *bindings);
+#    endif
 // USB-master media, local or received from split. A duration of zero means
 // no fresh progress, even if the title is still active. The producer owns
 // freshness and transport; the renderer copies the strings.

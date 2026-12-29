@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from test_phenom_lcd_contract import config_defines
 
 ROOT = Path(__file__).resolve().parents[2]
 VARIANTS = ("phenom", "phenom_mini", "phenom_micro")
@@ -226,7 +227,7 @@ def harness(variant):
     if payload_match is None:
         raise ValueError("Missing settings payload type")
     payload = payload_match.group()
-    config = (ROOT / f"keyboards/ergohaven/{variant}/rev1/config.h").read_text()
+    config = config_defines(ROOT / f"keyboards/ergohaven/{variant}/rev1")
     buffer_match = re.search(r"^#define RPC_M2S_BUFFER_SIZE \d+", config, re.M)
     if buffer_match is None:
         raise ValueError(f"Missing RPC buffer size: {variant}")

@@ -15,13 +15,47 @@
 #include "split_util.h"
 #include "sync_timer.h"
 #include "synchronization_util.h"
+#include <stddef.h>
 #include <string.h>
 // Internal RPC only; diagnostic wire V1/V2 remains frozen.
-typedef struct {uint8_t layer; char name[LAYER_LABEL_SIZE], profile[SPLIT_DISPLAY_PROFILE_BYTES]; uint8_t lang, mac, mods, leds, caps_word; phenom_clock_view_t clock;} phenom_lcd_view_t;
+typedef struct {
+    uint8_t layer;
+    char name[LAYER_LABEL_SIZE], profile[SPLIT_DISPLAY_PROFILE_BYTES];
+    uint8_t lang, mac, mods, leds, caps_word;
+    phenom_clock_view_t clock;
+#ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+    // Optional tail: effective host-only bindings, in matrix order as LE16.
+    uint8_t bindings[2 * MATRIX_ROWS * MATRIX_COLS];
+#endif
+} phenom_lcd_view_t;
+#ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+enum { PHENOM_LCD_BASE_VIEW_BYTES = offsetof(phenom_lcd_view_t, bindings) };
+#else
+enum { PHENOM_LCD_BASE_VIEW_BYTES = sizeof(phenom_lcd_view_t) };
+#endif
 _Static_assert(sizeof(phenom_lcd_view_t) <= RPC_M2S_BUFFER_SIZE, "LCD view exceeds RPC buffer");
 static phenom_lcd_view_t peer_view, sent_view;
+static uint8_t peer_view_bytes, sent_view_bytes;
 static bool peer_view_valid, sent_view_valid;
 static uint32_t last_view_sync, peer_view_received, last_view_success;
+
+#ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+static bool capture_layout_bindings(uint8_t *bindings) {
+    bool any = false;
+    for (uint8_t row = 0; row < MATRIX_ROWS; ++row) {
+        for (uint8_t col = 0; col < MATRIX_COLS; ++col) {
+            uint16_t code;
+            // Same resolver as the physical key path (including transparent
+            // layers and UNSET). Explicit KC_NO is still an overlay binding.
+            if (hid_app_layout_get_combo_keycode(row, col, &code)) any = true;
+            else code = UINT16_MAX;
+            *bindings++ = code & 0xFF;
+            *bindings++ = code >> 8;
+        }
+    }
+    return any;
+}
+#endif
 // The serial dispatcher already holds the split shared-memory mutex here.
 // Only this mailbox crosses threads; settings/journal access stays on mainloop.
 static uint8_t module_request[8];
@@ -158,7 +192,7 @@ typedef struct {
     uint32_t position, duration, progress_time; // Receipt time of the host progress report, in the master's clock.
 } phenom_media_t;
 typedef struct { uint8_t sequence, part, bytes[46]; } phenom_media_packet_t;
-_Static_assert(sizeof(phenom_media_packet_t) <= RPC_M2S_BUFFER_SIZE && sizeof(phenom_media_packet_t) != sizeof(phenom_lcd_view_t), "invalid media RPC envelope");
+_Static_assert(sizeof(phenom_media_packet_t) <= RPC_M2S_BUFFER_SIZE && sizeof(phenom_media_packet_t) != PHENOM_LCD_BASE_VIEW_BYTES && sizeof(phenom_media_packet_t) != sizeof(phenom_lcd_view_t), "invalid media RPC envelope");
 enum { MEDIA_PARTS = (sizeof(phenom_media_t)+45)/46 };
 _Static_assert(MEDIA_PARTS == 7, "media progress time must fit in the existing final part");
 enum { MEDIA_PROGRESS_TTL_MS = 10000, MEDIA_CLOCK_SKEW_MS = 1000 };
@@ -238,14 +272,18 @@ static void view_rpc(uint8_t in_len,const void *in,uint8_t out_len,void *out) {
         return;
     }
 #endif
-    if(in_len!=sizeof(peer_view) || !in || out_len!=1 || !out) return;
-    phenom_lcd_view_t value; memcpy(&value,in,sizeof(value));
+    if((in_len!=PHENOM_LCD_BASE_VIEW_BYTES && in_len!=sizeof(peer_view)) || !in || out_len!=1 || !out) return;
+    // The serial dispatcher owns this scratch until the validated view is
+    // published; the foreground loop only reads peer_view under its mutex.
+    static phenom_lcd_view_t value;
+    memcpy(&value,in,in_len);
     if(value.layer>=DYNAMIC_KEYMAP_LAYER_COUNT || value.name[LAYER_LABEL_SIZE-1] || value.profile[SPLIT_DISPLAY_PROFILE_BYTES-1] || (value.lang>1 && value.lang!=UINT8_MAX) || value.mac>1 || value.caps_word>1 ||
        (value.clock.hours != UINT8_MAX && (value.clock.hours > 23 || value.clock.minutes > 59)) ||
        (value.clock.day && (value.clock.day > 31 || !value.clock.month || value.clock.month > 12 ||
                             (value.clock.year_lo | (value.clock.year_hi << 8)) < 2000 ||
                             (value.clock.year_lo | (value.clock.year_hi << 8)) > 9999))) return;
-    peer_view=value; peer_view_received=timer_read32(); peer_view_valid=true; eh_sync_settings_ack(out_len,out);
+    memcpy(&peer_view,&value,in_len);
+    peer_view_bytes=in_len; peer_view_received=timer_read32(); peer_view_valid=true; eh_sync_settings_ack(out_len,out);
 }
 bool phenom_module_peer_send(const uint8_t values[8]) {
     return eh_sync_settings(RPC_PHENOM_MODULE_SETTINGS,8,values);
@@ -272,7 +310,17 @@ void phenom_lcd_runtime_task(void) {
     phenom_module_sync_task(master,connected,now);
     display_sync_task(master,connected,now);
     preview_sync_task(master,connected,now);
-    phenom_lcd_view_t view={.lang=UINT8_MAX,.clock={.hours=UINT8_MAX}};
+    static phenom_lcd_view_t view;
+#ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+    static bool bindings_cached, has_bindings;
+    static uint32_t bindings_generation;
+    const uint8_t previous_layer = view.layer;
+    if (!master) bindings_cached = false;
+#endif
+    memset(&view,0,PHENOM_LCD_BASE_VIEW_BYTES);
+    view.lang=UINT8_MAX;
+    view.clock.hours=UINT8_MAX;
+    uint8_t view_bytes=PHENOM_LCD_BASE_VIEW_BYTES;
 #ifdef PHENOM_LCD_SM62_MODES
     // This task runs only from housekeeping. Keep the media working
     // copy off the process stack while rendering or persisting peer state.
@@ -291,7 +339,11 @@ void phenom_lcd_runtime_task(void) {
     if(!connected || master || !preview_live(&peer_preview,peer_now)) peer_preview.active=false;
     if(!master) preview=peer_preview;
     if(!connected) {sent_view_valid=false;peer_view_valid=false;}
-    if(!master && connected && peer_view_valid && peer_now-peer_view_received<=2000u) {view=peer_view;valid=true;}
+    if(!master && connected && peer_view_valid && peer_now-peer_view_received<=2000u) {
+        view_bytes=peer_view_bytes;
+        memcpy(&view,&peer_view,view_bytes);
+        valid=true;
+    }
 #ifdef PHENOM_LCD_SM62_MODES
     if(!connected) {peer_media_valid=false;media_rx_parts=0;}
     if(!master && connected && peer_media_valid && peer_now-peer_media_received<=2000u) media=peer_media;
@@ -299,12 +351,27 @@ void phenom_lcd_runtime_task(void) {
     split_shared_memory_unlock();
     if(master) {
         view.layer=get_current_layer();
-        const char *name=layer_name(view.layer);
-        if(name) strncpy(view.name,name,sizeof(view.name)-1);
 #ifdef EH_APP_LAYOUT_ENABLE
         strncpy(view.profile,hid_app_layout_profile_name(),sizeof(view.profile)-1);
+        if (!hid_app_layout_get_name(view.layer, view.name, sizeof(view.name)))
 #endif
+        {
+            const char *name=layer_name(view.layer);
+            if(name) strncpy(view.name,name,sizeof(view.name)-1);
+        }
         const hid_data_t *host = get_hid_data();
+#ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+        const uint32_t generation = hid_app_layout_visual_generation();
+        if (!bindings_cached || view.layer != previous_layer || bindings_generation != generation) {
+            has_bindings = capture_layout_bindings(view.bindings);
+            // A lease can expire during the resolver loop. Never publish or
+            // cache a matrix assembled on both sides of that transition.
+            bindings_cached = generation == hid_app_layout_visual_generation();
+            bindings_generation = generation;
+            has_bindings &= bindings_cached;
+        }
+        if (has_bindings) view_bytes=sizeof(view);
+#endif
 #ifdef PHENOM_LCD_SM62_MODES
         if(is_hid_media_active()) {
             strncpy(media.title,host->media_title,sizeof(media.title)-1);
@@ -335,9 +402,9 @@ void phenom_lcd_runtime_task(void) {
     }
     if(master && connected && now-last_view_sync>=100) {
         last_view_sync=now;
-        if(!sent_view_valid || memcmp(&view,&sent_view,sizeof(view)) || now-last_view_success>=500u) {
-            sent_view_valid=eh_sync_settings(RPC_PHENOM_LCD_VIEW,sizeof(view),&view);
-            if(sent_view_valid) {sent_view=view;last_view_success=now;}
+        if(!sent_view_valid || sent_view_bytes!=view_bytes || memcmp(&view,&sent_view,view_bytes) || now-last_view_success>=500u) {
+            sent_view_valid=eh_sync_settings(RPC_PHENOM_LCD_VIEW,view_bytes,&view);
+            if(sent_view_valid) {memcpy(&sent_view,&view,view_bytes);sent_view_bytes=view_bytes;last_view_success=now;}
         }
     }
     if(phenom_lcd_owned()) {
@@ -359,6 +426,9 @@ void phenom_lcd_runtime_task(void) {
         phenom_lcd_set_media(media_present(&media),media.title,media.artist,media.position,media.duration);
 #endif
         phenom_lcd_set_profile_name(view.profile);
+#ifdef EH_APP_LAYOUT_MATRIX_ENABLE
+        phenom_lcd_set_layout_bindings(view.layer, view_bytes == sizeof(view) ? view.bindings : NULL);
+#endif
         phenom_lcd_set_clock(view.clock);
         phenom_lcd_set_status(view.lang,view.mac,view.mods,view.leds,view.caps_word,valid);
         phenom_lcd_task(now,brightness,values[4+side],values[6+side],view.layer,view.name,master,connected,now-last_input_activity_elapsed());

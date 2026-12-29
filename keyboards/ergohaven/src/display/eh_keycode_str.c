@@ -598,6 +598,14 @@ bool special_keycode_str(char *buf, uint16_t keycode) {
         case EH_CALC:
             sprintf(buf, "Calc");
             return true;
+        case EH_CALC_TYPE:
+            sprintf(buf, "Calc\nType");
+            return true;
+#endif
+#ifdef EH_DOOM_TRIAL
+        case EH_DOOM:
+            sprintf(buf, "DOOM");
+            return true;
 #endif
 #ifdef EH_DUAL_HOST_ENABLE
         case EH_SWAP_MASTER: // reuses the EH_RSRV5 slot
@@ -607,10 +615,12 @@ bool special_keycode_str(char *buf, uint16_t keycode) {
         case EH_RSRV5:
 #endif
         case EH_RSRV1:
-#ifndef EH_CALCULATOR_ENABLE
+#if !defined(EH_CALCULATOR_ENABLE) || defined(EH_CALC_SLOT)
         case EH_RSRV6:
 #endif
+#if !defined(EH_DOOM_TRIAL) && (!defined(EH_CALCULATOR_ENABLE) || defined(EH_CALC_SLOT) || defined(KEYBOARD_ergohaven_macropad))
         case EH_RSRV7:
+#endif
             sprintf(buf, "Rsrv");
             return true;
 
