@@ -6,7 +6,6 @@ BOOTLOADER = rp2040
 
 # Build options
 SLEEP_LED_ENABLE = no
-SPLIT_KEYBOARD = yes
 SERIAL_DRIVER = vendor
 
 NKRO_ENABLE = yes

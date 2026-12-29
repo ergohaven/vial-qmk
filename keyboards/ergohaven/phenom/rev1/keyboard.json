@@ -4,6 +4,7 @@
     "maintainer": "Ergohaven",
     "bootloader": "rp2040",
     "diode_direction": "COL2ROW",
+    "split": {"enabled": true},
     "matrix_pins": {
         "cols": ["GP7", "GP12", "GP13", "GP14", "GP15", "GP16", "GP17", "GP18"],
         "rows": ["GP6", "GP5", "GP4", "GP3", "GP2"]
