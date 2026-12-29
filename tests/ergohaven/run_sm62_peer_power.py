@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real QMK activity receiver/clock and SM62 display policy; hardware boundary counters."""
 from pathlib import Path
+from native_sm62_boundaries import inactive_calculator_source
 import argparse,re,subprocess,json
 p=argparse.ArgumentParser();p.add_argument('output',type=Path);p.add_argument('--source',type=Path,default=Path(__file__).resolve().parents[2]);a=p.parse_args();R=a.source;O=a.output;O.mkdir(parents=True,exist_ok=True)
 def read(n):return (R/n).read_text()
@@ -50,6 +51,7 @@ typedef struct{void(*init)(void),(*load)(void),(*housekeep)(void);}eh_screen_t;
 static void noop(void){}
 const eh_screen_t eh_screen_clock={noop,noop,noop},eh_screen_player={noop,noop,noop},eh_screen_keymap={noop,noop,noop},eh_screen_orbit={noop,noop,noop};
 '''
+pre+=inactive_calculator_source(read)
 sync=read('quantum/sync_timer.c');kb=read('quantum/keyboard.c');transactions=read('quantum/split_common/transactions.c')
 pre+=''.join(fun(sync,n) for n in ['sync_timer_update','sync_timer_read32','sync_timer_elapsed32'])
 pre+=kb[kb.index('static uint32_t last_input_modification_time'):kb.index('// Only enable this if console')]

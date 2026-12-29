@@ -2,6 +2,7 @@
 """Production HID/display/screen bodies + real LVGL; USB/clock/storage/panel boundaries injected."""
 from pathlib import Path
 from native_vial_firewall import firewall_source
+from macropad_backlight_native import macropad_calc_guard
 import argparse, re, subprocess
 from macropad_native_support import validate_lvgl, write_stubs
 from macropad_wake_scenarios import scenarios
@@ -33,6 +34,13 @@ hid = hid[hid.index('#    define EH_APP_LAYOUT_PROTOCOL_VERSION'):hid.index('\nh
 modes = source('keyboards/ergohaven/macropad/display_modes.c')
 state = modes[modes.index('static uint32_t screen_timer'):modes.index('bool display_should_wake_on_usb_resume')]
 bodies = ''.join(function(modes,n) for n in ['apply_screen_state','display_process_matrix_press','display_process_keyevent','volume_direction_for_keycode','display_process_encoder_event','display_housekeeping_task'])
+if 'eh_screen_calc' in bodies:
+    bodies = macropad_calc_guard(lambda path, name: function(source(path), name)) + bodies
+if 'display_load_root();' in bodies:
+    # Macropad layout remains a standalone LVGL screen. Only the shared
+    # calculator view uses this root; don't redirect lv_scr_load in the probe.
+    display = source('keyboards/ergohaven/src/display/eh_display.c')
+    bodies = 'static lv_obj_t *display_root;\n' + function(display, 'display_load_root') + bodies
 if 'void hid_app_layout_changed_kb(' in modes:
     bodies += function(modes,'hid_app_layout_changed_kb')
 layout = source('keyboards/ergohaven/macropad/screen_layout.c')
@@ -49,6 +57,12 @@ template = (ROOT/'tests/ergohaven/macropad_wake.c').read_text()
 max_stub = '#define MAX(a,b) ((a)>(b)?(a):(b))'
 assert max_stub in template
 template = template.replace(max_stub, '#ifndef MAX\n'+max_stub+'\n#endif')
+if 'eh_screen_calc' in bodies:
+    screen_type = 'typedef struct {void (*load)(void);void (*housekeep)(void);} eh_screen_t;'
+    assert screen_type in template
+    template = template.replace(screen_type, 'typedef struct {void (*init)(void);void (*load)(void);void (*housekeep)(void);} eh_screen_t;')
+    template = template.replace('{screen_layout_load,screen_layout_housekeep}', '{.load=screen_layout_load,.housekeep=screen_layout_housekeep}')
+    template = template.replace('{noop,noop}', '{.load=noop,.housekeep=noop}')
 text = template.replace('SCREEN_STATE',state).replace('HID_PRODUCTION',firewall_source(source,keycodes_included=True)+hid).replace('DISPLAY_PRODUCTION',bodies).replace('LAYOUT_PRODUCTION',screen)
 src = a.output/'wake.c'
 src.write_text(text)

@@ -5,6 +5,7 @@ Panel, views and settings are injected. Boot elapsed and display policy are
 production functions. This proves the release-policy asymmetry, not USB timing.
 """
 from pathlib import Path
+from native_sm62_boundaries import inactive_calculator_source
 import argparse,re,subprocess,json
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('output',type=Path);p.add_argument('--source',type=Path,default=Path(__file__).resolve().parents[2]);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
@@ -55,6 +56,7 @@ typedef struct{uint8_t mode,ship_enabled,ship_timeout_s,keymap_enabled,cyrillic_
 static sm62_side_settings_t settings={0,0,0,1,0};
 static const sm62_side_settings_t *sm62_local_display_settings(void){return &settings;}
 '''
+pre+=inactive_calculator_source(lambda path:(a.source/path).read_text())
 board=(a.source/'keyboards/ergohaven/sm62/sm62.c').read_text()
 pre+=fun(board,'keyboard_pre_init_user')+fun(board,'sm62_display_boot_elapsed')
 policy=re.sub(r'^#include[^\n]*','',(a.source/'keyboards/ergohaven/sm62/display_modes.c').read_text(),flags=re.M)

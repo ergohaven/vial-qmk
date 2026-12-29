@@ -4,6 +4,7 @@ Usage: python3 tests/ergohaven/run_native.py /absolute/scratch-output [--only-un
 """
 from pathlib import Path
 import subprocess, re, sys
+from macropad_backlight_native import display_backlight_selector
 ROOT=Path(__file__).resolve().parents[2]
 ONLY_UNLOCK='--only-unlock' in sys.argv[2:]
 P=Path(sys.argv[1]).resolve(); S=P/'stubs'; S.mkdir(parents=True,exist_ok=True)
@@ -195,7 +196,9 @@ void set_displayed_volume(void *p,int32_t n){(void)p;shown_volume=n;}
 void lv_anim_del(void *p,void (*cb)(void *,int32_t)){(void)p;(void)cb;}
 void lv_scr_load(void *p){current=p;}
 '''
-for path,name in [('keyboards/ergohaven/macropad/macropad.c','get_split_lcd_brightness'),('keyboards/ergohaven/src/display/eh_display.c','display_apply_brightness'),('keyboards/ergohaven/src/display/eh_display.c','display_turn_on'),('keyboards/ergohaven/src/display/eh_screen_volume.c','screen_volume_load')]:
+display_path='keyboards/ergohaven/src/display/eh_display.c'
+brightness+=display_backlight_selector((ROOT/display_path).read_text())
+for path,name in [('keyboards/ergohaven/macropad/macropad.c','get_split_lcd_brightness'),(display_path,'display_apply_brightness'),(display_path,'display_turn_on'),('keyboards/ergohaven/src/display/eh_screen_volume.c','screen_volume_load')]:
  brightness+='\n'+function(path,name)+'\n'
 brightness+=r'''
 int main(void){

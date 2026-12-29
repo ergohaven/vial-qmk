@@ -25,6 +25,7 @@ if not a.output_dir.is_absolute() or os.path.lexists(a.output_dir) or O.exists()
     P.error('output must be fresh, absolute, with an existing parent, outside source tree and its ancestors')
 O.mkdir()
 sys.path.insert(0,str(S/'tests/ergohaven'))
+from native_sm62_boundaries import EEPROM_WRITE_BLOCK_SOURCE
 from resident_legacy_source import PIN, historical_source, receipt
 snapshot=False
 def read(path):
@@ -57,6 +58,7 @@ inputs = ['quantum/via.c', 'quantum/via.h', 'quantum/vial.c', 'quantum/vial.h', 
           'tests/ergohaven/sm62_locked_boot/run.py',
           'tests/ergohaven/sm62_locked_boot/cases.c',
           'tests/ergohaven/sm62_locked_boot/readonly_case.c',
+          'tests/ergohaven/native_sm62_boundaries.py',
           'tests/ergohaven/resident_legacy_source.py',
           'tests/ergohaven/sm62_macro_storage/test_macro_storage.py']
 before = {p: hashlib.sha256((S / p).read_bytes()).hexdigest() for p in inputs}
@@ -126,7 +128,7 @@ def generate(O,historical=False):
     enums = '\n'.join(re.findall(r'enum via_(?:command_id|keyboard_value_id)\s*\{.*?\};', read('quantum/via.h'), re.S))
     enums += '\n' + '\n'.join(re.findall(r'enum\s*\{.*?\};', read('quantum/vial.h'), re.S)[:2])
     optional_actions = '' if snapshot else f'#include {json.dumps(str(S / "quantum/vial_optional_actions.h"))}\n'
-    code = pre + optional_actions + enums + app_boundary + stubs
+    code = pre + EEPROM_WRITE_BLOCK_SOURCE + optional_actions + enums + app_boundary + stubs
     # Compile the real exported function separately, with its real declaration.
     declaration = re.search(r'^uint16_t vial_keycode_firewall\(uint16_t in\);', read('quantum/vial.h'), re.M)
     assert declaration, 'public firewall declaration missing'

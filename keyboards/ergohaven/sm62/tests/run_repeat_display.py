@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / 'tests/ergohaven'))
 from macropad_native_support import validate_lvgl
+from native_sm62_boundaries import DISPLAY_SCHEME_SOURCE
 p = argparse.ArgumentParser()
 p.add_argument('--output', type=Path, required=True)
 a = p.parse_args()
@@ -84,7 +85,7 @@ native += body(vial, 'bool process_record_vial(').replace('bool process_record_v
 native_prefix = 'void process_tap_dance_action_on_dance_finished(tap_dance_action_t *);\n'
 native_prefix += vial[vial.index('uint16_t g_vial_magic_keycode_override;'):vial.index('\n#ifdef VIAL_TAP_DANCE_ENABLE', vial.index('uint16_t g_vial_magic_keycode_override;'))]
 processors = ''.join(stripped(source(f'quantum/process_keycode/process_{n}.c')) for n in ['key_override','tap_dance','combo'])
-display = '''
+display = DISPLAY_SCHEME_SOURCE + '''
 typedef struct {void (*init)(void);void (*load)(void);void (*housekeep)(void);} eh_screen_t;
 static bool side_left=true;
 static bool matrix[10][7];

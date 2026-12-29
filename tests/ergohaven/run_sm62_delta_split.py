@@ -4,6 +4,7 @@ Relocated from the delivered cached-repair probe without changing its C controls
 Generated files require an external output directory; production is read-only.
 """
 from pathlib import Path
+from native_sm62_boundaries import EEPROM_WRITE_BLOCK_SOURCE
 from native_vial_firewall import firewall_source
 import argparse, subprocess, json
 parser=argparse.ArgumentParser(description=__doc__)
@@ -108,7 +109,7 @@ def writer_function(text,name):
 nvm=(ROOT/'quantum/nvm/eeprom/nvm_dynamic_keymap.c').read_text()
 dyn=(ROOT/'quantum/dynamic_keymap.c').read_text()
 settings=(ROOT/'keyboards/ergohaven/src/eh_settings.c').read_text()
-writers='''
+writers=EEPROM_WRITE_BLOCK_SOURCE+'''
 static void eeprom_update_byte(void *p,uint8_t v){*(uint8_t*)p=v;}
 #define KB_SETTINGS_LAYER_LABELS_OFFSET 0
 typedef struct {int qsid;} qmk_settings_proto_t;

@@ -124,25 +124,29 @@ class StickyKeys(unittest.TestCase):
                 subprocess.run([str(path / "test")], check=True)
 
     def test_catalog_preserves_existing_keycode_slots(self):
-        for suffix in ("", "_phenom_micro", "_phenom_rev3"):
-            source = '{' + (ROOT / f"keyboards/ergohaven/src/json/keycodes_all{suffix}.json").read_text() + '"end": 0}'
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "catalog.json"
-                path.write_text(source)
-                result = subprocess.run(["cc", "-E", "-P", "-x", "c", "-I", str(ROOT), str(path)],
+        # Firmware preprocesses the full keymap descriptor, including the
+        # board's calculator define, not an isolated custom-keycodes fragment.
+        universal = ["LG_EXLM", "LG_LPRN", "LG_RPRN", "LG_MINUS", "LG_PLUS",
+                     "LG_ASTR", "LG_EQUAL", "LG_BSLS", "LG_UNDS"]
+        descriptors = (
+            ("macropad/keymaps/v2", 67, ["EH_CALC_TYPE"]),
+            ("phenom/keymaps/v1", 76, []),
+            ("phenom_mini/keymaps/v1", 76, []),
+            ("phenom_micro/keymaps/v1", 76, ["EH_SWAP_MASTER", "EH_CALC", "EH_CALC_TYPE"]),
+        )
+        for keymap, suffix_start, tail in descriptors:
+            with self.subTest(keymap=keymap):
+                path = ROOT / "keyboards/ergohaven" / keymap / "vial.json"
+                result = subprocess.run(["cpp", "-I.", "-P", str(path)], cwd=ROOT,
                                         capture_output=True, text=True, check=True)
-            codes = json.loads(result.stdout)["customKeycodes"]
-            self.assertEqual([entry["name"] for entry in codes[58:64]],
-                             ["EH_SNP", "EH_SCR", "EH_TXT", "EH_USR1", "EH_USR2", "EH_USR3"])
-            self.assertEqual([entry["name"] for entry in codes[64:67]],
-                             ["EH_STK_TG", "EH_STK_ON", "EH_STK_OFF"])
-            suffix_start = 76 if suffix else 67
-            self.assertEqual([entry["name"] for entry in codes[suffix_start:]],
-                             ["LG_EXLM", "LG_LPRN", "LG_RPRN", "LG_MINUS", "LG_PLUS",
-                              "LG_ASTR", "LG_EQUAL", "LG_BSLS", "LG_UNDS"])
-            if suffix:
-                self.assertEqual([entry["name"] for entry in codes[73:76]],
-                                 ["EH_L_NORMAL", "EH_NORMAL", "EH_R_NORMAL"])
+                codes = [entry["name"] for entry in json.loads(result.stdout)["customKeycodes"]]
+                self.assertEqual(codes[58:64], ["EH_SNP", "EH_SCR", "EH_TXT", "EH_USR1", "EH_USR2", "EH_USR3"])
+                self.assertEqual(codes[64:67], ["EH_STK_TG", "EH_STK_ON", "EH_STK_OFF"])
+                self.assertEqual(codes[suffix_start:], universal + tail)
+                if suffix_start == 76:
+                    self.assertEqual(codes[73:76], ["EH_L_NORMAL", "EH_NORMAL", "EH_R_NORMAL"])
+                if keymap.startswith(("phenom/", "phenom_mini/")):
+                    self.assertEqual(codes[54:57], ["EH_SWAP_MASTER", "EH_CALC", "EH_CALC_TYPE"])
 
 
 if __name__ == "__main__":

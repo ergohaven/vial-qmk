@@ -158,9 +158,22 @@ int main(void) {
                 all_fields = [f for tab in definition['settings'] for f in tab['fields']]
                 self.assertFalse(any(f['qsid'] in (325, 326) for f in all_fields))
                 self.assertEqual([f['qsid'] for f in all_fields if f['title'] == 'Encoder steps'], [376, 377])
-                # Layout/picker/direction data and all other authored includes stay unchanged.
+                # Reverse only the independently shipped additions and version bump;
+                # retain the byte-exact guard on layout and other authored includes.
                 original = subprocess.check_output(['git', 'show', '2fcf8abef98b5f65802d8942f6ca9c0f6e69d659:' + path], cwd=ROOT, text=True)
-                current = (ROOT / path).read_text().replace('#include "keyboards/ergohaven/src/json/settings_phenom_display.inc"\n,\n', '')
+                current = (ROOT / path).read_text()
+                version = re.search(r'^#define EH_VERSION_STR "([0-9]+\.[0-9]+)"$',
+                                    (ROOT / 'keyboards/ergohaven/ergohaven.h').read_text(), re.M).group(1)
+                self.assertEqual(definition['firmware']['version'], version)
+                self.assertEqual(definition['firmwareVersion'], version)
+                for before, after in (
+                    ('#include "keyboards/ergohaven/src/json/settings_phenom_display.inc"\n,\n', ''),
+                    ('#define EH_CALCULATOR_VIAL\n', ''),
+                    (f'"firmware": {{"version": "{version}"}},', '"firmware": {"version": "1.1"},'),
+                    (f'"firmwareVersion": "{version}",', '"firmwareVersion": "1.1",'),
+                ):
+                    self.assertEqual(current.count(before), 1)
+                    current = current.replace(before, after, 1)
                 self.assertEqual(current, original)
 
 

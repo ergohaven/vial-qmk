@@ -2,6 +2,7 @@
 """Focused native production-source probes, following run_native.py conventions."""
 import argparse
 from native_vial_firewall import firewall_source
+from macropad_backlight_native import macropad_calc_guard
 from macropad_native_support import validate_lvgl, write_stubs
 from pathlib import Path
 import re
@@ -44,7 +45,14 @@ if a.only == '002':
         # cross-component notification inert here. run_macropad_wake covers it.
         production = 'void hid_app_layout_changed_kb(void) {}\n' + production
     production += function('keyboards/ergohaven/ergohaven_main.c', 'get_current_layer')
-    production += function('keyboards/ergohaven/macropad/display_modes.c', 'apply_screen_state')
+    apply_screen_state = function('keyboards/ergohaven/macropad/display_modes.c', 'apply_screen_state')
+    if 'eh_screen_calc' in apply_screen_state:
+        production += macropad_calc_guard(function)
+    if 'display_load_root();' in apply_screen_state:
+        # No LVGL in the encoder fixture; a shared-root transition is not
+        # one of these standalone layout/volume scenarios.
+        production += 'static void display_load_root(void) { assert(!"unexpected shared-root load"); }\n'
+    production += apply_screen_state
     for name in ['volume_direction_for_keycode', 'display_process_encoder_event']:
         production += function('keyboards/ergohaven/macropad/display_modes.c', name)
     production += function('keyboards/ergohaven/ergohaven_main.c', 'pre_process_record_kb')

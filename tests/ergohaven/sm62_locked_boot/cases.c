@@ -21,6 +21,18 @@ static void native_case(void) {
     uint8_t bulk[2]={QK_BOOT>>8,QK_BOOT&255};
     nvm_dynamic_keymap_update_buffer(0,2,bulk);
     CHECK(native_get()==0xffff,"bulk existing locked QK_BOOT replacement remains FFFF");
+    /* Whole-image handoff uses the SM62 block-write boundary, after filtering. */
+    uint8_t image[DYNAMIC_KEYMAP_LAYER_COUNT * MATRIX_ROWS * MATRIX_COLS * 2];
+    uint8_t expected[sizeof(image)];
+    memset(image, 0x04, sizeof(image));
+    image[0]=image[sizeof(image)-2]=QK_BOOT>>8;
+    image[1]=image[sizeof(image)-1]=QK_BOOT&255;
+    memcpy(expected, image, sizeof(expected));
+    expected[0]=expected[1]=expected[sizeof(expected)-2]=expected[sizeof(expected)-1]=0xff;
+    eeprom[sizeof(image)]=0x5a;
+    nvm_dynamic_keymap_update_buffer(0,sizeof(image),image);
+    CHECK(!memcmp(eeprom,expected,sizeof(expected)) && eeprom[sizeof(image)]==0x5a,
+          "whole-image write filters locked QK_BOOT, persists every byte and stops at the keymap boundary");
     native_set(4);native_set(QK_BOOT);
     CHECK(native_get()==KC_NO,"native locked QK_BOOT assignment neutralized");
     CHECK(boot_count==0,"native assignment alone never jumps to bootloader");

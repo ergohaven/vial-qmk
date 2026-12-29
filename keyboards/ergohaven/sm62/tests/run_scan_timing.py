@@ -10,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 ns = {'__file__': str(HERE/'run_repeat_display.py')}
 prefix = (HERE/'run_repeat_display.py').read_text().split("cases = (HERE/")[0]
 exec(compile(prefix, str(HERE/'run_repeat_display.py'), 'exec'), ns)
+from native_sm62_boundaries import inactive_calculator_source
 a, ROOT, body, stripped, source = (ns[k] for k in ['a','ROOT','body','stripped','source'])
 header = ns['header'].replace('static void action_exec(keyevent_t e) { (void)e; assert(!"complex native Vial action is outside fixture"); }','static void action_exec(keyevent_t e);')
 # Normal SINGLE uses this header's real no-op branch, not diagnostic tracing.
@@ -97,7 +98,7 @@ static void sm62_player_frame_completed(void){}
 static void sm62_orbit_frame_completed(void){}
 static void sm62_orbit_restart(void){}
 static const eh_screen_t eh_screen_clock={nop,nop,nop},eh_screen_player={nop,nop,nop},eh_screen_orbit={nop,nop,nop};
-'''
+''' + inactive_calculator_source(source)
 # Actual painter callback, with cost charged at the unavailable hardware pixdata boundary.
 flush = body(source('quantum/painter/lvgl/qp_lvgl.c'), 'void qp_lvgl_flush(')
 flush_boundary = '''

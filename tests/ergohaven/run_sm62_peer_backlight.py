@@ -2,6 +2,7 @@
 """Production split backlight receiver versus actual SM62 panel policy."""
 from pathlib import Path
 import argparse,re,subprocess,json
+from macropad_backlight_native import display_backlight_selector
 p=argparse.ArgumentParser();p.add_argument('output',type=Path);p.add_argument('--source',type=Path,default=Path(__file__).resolve().parents[2]);a=p.parse_args();R=a.source;O=a.output;O.mkdir(parents=True,exist_ok=True)
 def fun(s,n):
  m=re.search(r'^(?:static )?[^\n;]+\b'+n+r'\([^;\n]*\)\s*\{',s,re.M);assert m,n
@@ -22,7 +23,13 @@ static bool display_power_off,display_power_known=true,display_power_requested,d
 static uint8_t display_power_attempts;static uint32_t display_power_attempted_at;
 static uint32_t timer_read32(void){return 10000;}
 static uint32_t timer_elapsed32(uint32_t t){return 10000-t;}
-static void backlight_level_noeeprom(uint8_t n){if(brightness && !n)dark_pulses++;brightness=n;writes++;}
+static void record_backlight(uint8_t n){if(brightness && !n)dark_pulses++;brightness=n;writes++;}
+#ifdef BACKLIGHT_PWM_PERCENT
+static void backlight_set_percent(uint8_t n){record_backlight(n);}
+#endif
+#if !defined(BACKLIGHT_PWM_PERCENT) || !defined(KEYBOARD_ergohaven_sm62)
+static void backlight_level_noeeprom(uint8_t n){record_backlight(n);}
+#endif
 static uint8_t get_split_lcd_brightness(void){return 3;}
 static bool qp_power(void*d,bool on){(void)d;(void)on;return true;}
 static bool display_user_enabled_kb(void){return true;}
@@ -30,7 +37,11 @@ static inline void split_shared_memory_lock(void){}
 static inline void split_shared_memory_unlock(void){}
 void display_turn_off(void);
 '''
-source=pre+''.join(fun(view,n) for n in ['sm62_request_display_power','display_turn_on','display_turn_off'])+fun(tx,'backlight_handlers_slave')+r'''
+# Use the same SINGLE SM62 panel policy in both runs. The non-SM62 build
+# toggles only the receiver guard, exposing any legacy remote dark pulses.
+policy=''.join(fun(view,n) for n in ['sm62_request_display_power','display_turn_on','display_turn_off'])
+selector=display_backlight_selector(view) if 'display_backlight(' in policy else ''
+source=pre+selector+policy+fun(tx,'backlight_handlers_slave')+r'''
 int main(void){
  display_turn_on();writes=dark_pulses=0;
  for(unsigned i=0;i<20;i++){split_shmem->backlight_level=0;backlight_handlers_slave(NULL,NULL);display_turn_on();}
@@ -46,5 +57,5 @@ int main(void){
 '''
 c=O/'backlight.c';c.write_text(source);results=[]
 for target in [True,False]:
- exe=O/('sm62' if target else 'other');cmd=['gcc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=undefined','-fno-sanitize-recover=all',*(['-DKEYBOARD_ergohaven_sm62'] if target else []),str(c),'-o',str(exe)];subprocess.run(cmd,check=True);r=subprocess.run([str(exe)],capture_output=True,text=True);results.append({'target':target,'exit':r.returncode,'output':r.stdout+r.stderr});print(r.stdout+r.stderr)
+ exe=O/('sm62' if target else 'other');cmd=['gcc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=undefined','-fno-sanitize-recover=all',*(['-DBACKLIGHT_PWM_PERCENT'] if selector else []),*(['-DKEYBOARD_ergohaven_sm62'] if target else []),str(c),'-o',str(exe)];subprocess.run(cmd,check=True);r=subprocess.run([str(exe)],capture_output=True,text=True);results.append({'target':target,'exit':r.returncode,'output':r.stdout+r.stderr});print(r.stdout+r.stderr)
 (O/'results.json').write_text(json.dumps(results,indent=2));raise SystemExit(any(x['exit'] for x in results))

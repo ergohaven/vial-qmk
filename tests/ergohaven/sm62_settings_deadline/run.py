@@ -24,7 +24,8 @@ out = Path(tempfile.mkdtemp(prefix='settings-deadline-' + a.phase + '-', dir=cac
 print('OUTPUT=' + str(out), flush=True)
 inputs = [here / 'boundary.h', root / 'keyboards/ergohaven/sm62/sm62_settings.h',
           root / 'keyboards/ergohaven/sm62/sm62_side.h',
-          a.settings_source or root / 'keyboards/ergohaven/sm62/sm62_settings.c', here / 'cases.c']
+          a.settings_source or root / 'keyboards/ergohaven/sm62/sm62_settings.c', here / 'cases.c',
+          root / 'keyboards/ergohaven/src/display/split_display_palette.h']
 blobs = [f.read_bytes() for f in inputs]
 manifest = {str(f): hashlib.sha256(b).hexdigest() for f, b in zip(inputs, blobs)}
 manifest[str(Path(__file__).resolve())] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -32,7 +33,7 @@ manifest[str(Path(__file__).resolve())] = hashlib.sha256(Path(__file__).read_byt
 (out / 'settings-production.c').write_bytes(blobs[3])
 def strip(b):
     return re.sub(r'^\s*#\s*(?:include[^\n]*|pragma once)[^\n]*', '', b.decode(), flags=re.M)
-source = '\n'.join([blobs[0].decode(), *(strip(b) for b in blobs[1:4]), blobs[4].decode()])
+source = '\n'.join([blobs[0].decode(), strip(blobs[5]), *(strip(b) for b in blobs[1:4]), blobs[4].decode()])
 (out / 'fixture.c').write_text(source)
 cmd = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O0', '-g', str(out / 'fixture.c'), '-o', str(out / 'deadline')]
 (out / 'command.json').write_text(json.dumps(cmd))
